@@ -67,7 +67,7 @@ jobs:
           if git ls-files | grep -Eq '(^|/)\.env$|backend/\.env$|frontend/\.env\.local$'; then
             echo "A real env file is tracked"; exit 1
           fi
-          if git grep -nE "hsk_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|service_role" -- . ':!docs' ':!*.md'; then
+          if git grep -nE "hsk_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|service_role" -- . ':!docs' ':!*.md' ':!.github'; then
             echo "Secret-like string found in tracked files"; exit 1
           fi
           echo "No tracked secrets found"

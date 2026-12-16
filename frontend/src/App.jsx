@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { API_BASE, api } from "./lib/api.js";
 import Badge, { Dot } from "./components/Badge.jsx";
 import Banner from "./components/Banner.jsx";
+import DashboardPage from "./pages/DashboardPage.jsx";
 import AnalyzePage from "./pages/AnalyzePage.jsx";
 import IncidentsPage from "./pages/IncidentsPage.jsx";
 import MemoryPage from "./pages/MemoryPage.jsx";
@@ -9,16 +10,18 @@ import PatternsPage from "./pages/PatternsPage.jsx";
 import BenchmarkPage from "./pages/BenchmarkPage.jsx";
 
 const TABS = [
-  { id: "analyze", label: "Analyze", hint: "Diagnose with memory" },
-  { id: "incidents", label: "Incidents", hint: "History and feedback" },
-  { id: "memory", label: "Memory", hint: "Hindsight bank" },
-  { id: "patterns", label: "Patterns", hint: "Hindsight Reflect" },
-  { id: "benchmark", label: "Benchmark", hint: "Memory on vs off" },
+  { id: "dashboard", label: "Dashboard", hint: "Overview" },
+  { id: "analyze", label: "New Incident", hint: "Submit and analyze" },
+  { id: "analysis", label: "AI Incident Analysis", hint: "Latest analysis results" },
+  { id: "incidents", label: "Incident History", hint: "History and feedback" },
+  { id: "memory", label: "Memory Explorer", hint: "Hindsight bank" },
+  { id: "patterns", label: "Learning Analytics", hint: "Hindsight Reflect" },
+  { id: "benchmark", label: "Benchmark Comparison", hint: "Memory on vs off" },
 ];
 
 function tabFromHash() {
   const hash = window.location.hash.replace(/^#\/?/, "");
-  return TABS.some((tab) => tab.id === hash) ? hash : "analyze";
+  return TABS.some((tab) => tab.id === hash) ? hash : "dashboard";
 }
 
 export default function App() {
@@ -79,7 +82,7 @@ export default function App() {
       <header className="sticky top-0 z-20 border-b border-slate-800/80 bg-slate-950/80 backdrop-blur">
         <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <button type="button" onClick={() => go("analyze")} className="flex items-center gap-2.5 text-left">
+            <button type="button" onClick={() => go("dashboard")} className="flex items-center gap-2.5 text-left">
               <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-gradient-to-br from-cyan-400 to-indigo-500 font-bold text-slate-950 shadow-lg shadow-cyan-500/20">
                 FM
               </span>
@@ -157,7 +160,8 @@ export default function App() {
           </div>
         ) : null}
 
-        {tab === "analyze" ? <AnalyzePage config={config} onDataChanged={loadStatus} /> : null}
+        {tab === "dashboard" ? <DashboardPage onNavigate={go} /> : null}
+        {tab === "analyze" || tab === "analysis" || tab === "new" ? <AnalyzePage config={config} onDataChanged={loadStatus} /> : null}
         {tab === "incidents" ? <IncidentsPage onDataChanged={loadStatus} /> : null}
         {tab === "memory" ? <MemoryPage onDataChanged={loadStatus} /> : null}
         {tab === "patterns" ? <PatternsPage /> : null}

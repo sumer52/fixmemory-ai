@@ -22,7 +22,7 @@ Mark an item done only when there is evidence (link, file or command output). It
 - [x] Live end-to-end loop against running API + Supabase: `docs/evidence/live-e2e-20261216.txt`
 - [x] Non-live test suite (mocked upstreams): 79 tests pass
 - [x] Frontend production build: `npm run build` passes
-- [ ] Real full benchmark (12 evaluation incidents, with and without Hindsight): `docs/BENCHMARK.md`, `data/benchmark_results.json`
+- [ ] Real full benchmark (20 evaluation incidents, with and without Hindsight): `docs/BENCHMARK.md`, `data/benchmark_results.json`
 
 ## Submission tasks (user action)
 

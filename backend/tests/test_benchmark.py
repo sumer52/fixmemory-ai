@@ -132,12 +132,12 @@ def test_dataset_files_are_valid_and_separate():
         pytest.skip("datasets not generated yet")
     history = json.loads((DATA_SOURCE / "synthetic_incidents.json").read_text(encoding="utf-8"))
     evaluation = json.loads((DATA_SOURCE / "evaluation_incidents.json").read_text(encoding="utf-8"))
-    assert len(history) == 24
-    assert len(evaluation) == 12
+    assert len(history) == 80
+    assert len(evaluation) == 20
     history_ids = {item["id"] for item in history}
     eval_ids = {item["id"] for item in evaluation}
     assert history_ids.isdisjoint(eval_ids)
-    assert len(history_ids) == 24 and len(eval_ids) == 12
+    assert len(history_ids) == 80 and len(eval_ids) == 20
     assert len({item["family"] for item in history}) == 8
     for item in history:
         assert item["verified_outcome"] in ("success", "failed")
@@ -170,7 +170,7 @@ def test_benchmark_run_end_to_end_with_fake_upstreams(settings, tmp_path):
         report = response.json()
         assert report["status"] == "completed"
         assert report["config"]["eval_count"] == 2
-        assert report["config"]["history_seeded"] == 24
+        assert report["config"]["history_seeded"] == 80
         assert report["config"]["hindsight_bank_id"] == "test-bank-bench"
         assert len(report["per_incident"]) == 2
         summary = report["summary"]
@@ -180,8 +180,8 @@ def test_benchmark_run_end_to_end_with_fake_upstreams(settings, tmp_path):
         assert summary["with_hindsight"]["grounded_citation_rate"] == 1.0
         assert summary["without_hindsight"]["n"] == 2
         assert "quality_score" in summary["delta"]
-        # Seeding 24 records in chunks of 6
-        assert fake_hindsight.calls["retain"] == 4
+        # Seeding 80 records in chunks of 6
+        assert fake_hindsight.calls["retain"] == 14
         assert fake_hindsight.calls["recall"] == 2  # memory off does not call recall
         # 2 incidents x 2 modes = 4 Groq calls
         assert len(fake_groq.requests) == 4
@@ -194,8 +194,8 @@ def test_benchmark_run_end_to_end_with_fake_upstreams(settings, tmp_path):
         assert saved["summary"]["sample_size"] == 2
         assert latest["report"]["summary"]["limits"]  # honesty notes stored
         datasets = client.get("/api/benchmark/datasets").json()
-        assert datasets["history"]["count"] == 24
-        assert datasets["evaluation"]["count"] == 12
+        assert datasets["history"]["count"] == 80
+        assert datasets["evaluation"]["count"] == 20
         assert datasets["evaluation"]["forbidden_fix_cases"] >= 4
         samples = client.get("/api/demo/samples").json()
         assert samples["count"] == 6

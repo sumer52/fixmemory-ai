@@ -74,6 +74,25 @@ def create_app(
     app = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
+        description=(
+            "FixMemory AI backend. It analyzes incidents with Groq, uses Hindsight Cloud for "
+            "historical incident memory (Retain, Recall, Reflect, failed-fix guardrail) and stores "
+            "incident, analysis, feedback and benchmark records in Supabase (SQLite locally).\n\n"
+            "All responses are JSON. Errors always use the shape "
+            "`{\"error\": {\"code\", \"message\", \"details\"}}` with safe messages: no stack traces, "
+            "no upstream bodies and no API keys.\n\n"
+            "Validation limits: analysis body <= 1 MB, error_logs <= 20000 chars, description <= 4000 chars, "
+            "API requests are rate limited per client IP. Interactive reference: /docs (OpenAPI JSON: /openapi.json)."
+        ),
+        openapi_tags=[
+            {"name": "System", "description": "Health check and public configuration."},
+            {"name": "Incidents", "description": "Incident submission, analysis and history."},
+            {"name": "Feedback", "description": "Human-verified developer feedback and memory sync retry."},
+            {"name": "Memory", "description": "Hindsight memory stats, audit events, historical retrieval and seeding."},
+            {"name": "Patterns", "description": "Recurring incident patterns from Hindsight Reflect."},
+            {"name": "Benchmark", "description": "Memory comparison: with Hindsight vs without Hindsight."},
+            {"name": "Demo", "description": "Sample incidents for the dashboard."},
+        ],
         lifespan=lifespan,
         docs_url="/docs",
         redoc_url=None,

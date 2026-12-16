@@ -111,7 +111,7 @@ python scripts/run_benchmark.py          # real with/without Hindsight benchmark
 python scripts/live_e2e_check.py http://127.0.0.1:8010   # live learning-loop proof
 ```
 
-In the UI, open **Memory** and click **Seed 24 history incidents** to load the synthetic history into `fixmemory-ai`. Seeding is idempotent by `document_id`. The 12 evaluation incidents are never seeded.
+In the UI, open **Memory** and click **Seed 80 history incidents** to load the synthetic history into `fixmemory-ai`. Seeding is idempotent by `document_id`. The 20 evaluation incidents are never seeded.
 
 ### Environment variables (backend)
 
@@ -194,7 +194,7 @@ CI (`.github/workflows/ci.yml`) runs the non-live tests, the frontend build, a b
 
 ## Limitations
 
-- Evaluation uses synthetic incidents (24 history, 12 held-out), one run per incident per mode. It shows behavior on this test set, not general performance.
+- Evaluation uses synthetic incidents (80 memory-training, 20 held-out), one run per incident per mode. It shows behavior on this test set, not general performance.
 - Keyword-group scoring can miss a correct answer phrased with different words; raw outputs are published for re-scoring.
 - Hindsight recall returns some derived facts without metadata; these are treated as `unverified` and rank below verified records.
 - With-memory mode is slower (recall adds latency) and uses more tokens; the benchmark reports both.

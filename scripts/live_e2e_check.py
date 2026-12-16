@@ -199,7 +199,34 @@ def main() -> int:
         if not report.get("sources"):
             log("WARN: reflect returned no source memories")
 
-    # 7. Stats
+    # 7. Historical memory retrieval endpoint
+    log("\n## 7. Historical memory retrieval via POST /api/memory/recall")
+    status, recalled = call(
+        "POST",
+        "/api/memory/recall",
+        {
+            "query": "payments-api database pool timeouts after deploy; client not released",
+            "service": "payments-api",
+            "version": "18.17.0",
+            "environment": "production",
+            "limit": 5,
+        },
+    )
+    log(f"POST /api/memory/recall -> HTTP {status}")
+    if status != 200:
+        log(f"FAIL memory recall: {json.dumps(recalled)[:500]}")
+        ok = False
+    else:
+        log(f"count={recalled.get('count')} raw_count={recalled.get('raw_count')} latency_ms={recalled.get('latency_ms')} warnings={recalled.get('warnings')}")
+        for item in recalled.get("items", [])[:5]:
+            log(f"  recall item id={item['id']} outcome={item['outcome']} compat={item['compatibility']} score={item['score']} service={item['service']} title={item['solution_title'][:80]}")
+        if recalled.get("count", 0) > 0:
+            log("PASS: historical evidence retrieved without calling Groq")
+        else:
+            log("FAIL: memory recall returned no items")
+            ok = False
+
+    # 8. Stats
     status, stats = call("GET", "/api/memory/stats")
     log(f"\n## Memory stats: HTTP {status} {json.dumps(stats)}")
     status, incidents = call("GET", "/api/incidents?limit=5")

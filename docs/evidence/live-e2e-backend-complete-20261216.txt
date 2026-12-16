@@ -1,0 +1,79 @@
+# FixMemory AI live end-to-end check — 2026-12-16T17:21:10.045401+00:00
+API: http://127.0.0.1:8011
+
+## Health: HTTP 200 {"status": "ok", "service": "FixMemory AI API", "version": "1.0.0", "time": "2026-12-16T17:21:10.144Z", "hindsight": {"configured": true}, "groq": {"configured": true}, "storage": {"backend": "supabase"}}
+config: storage=supabase bank=fixmemory-ai model=openai/gpt-oss-120b
+
+## 1. Seed synthetic history into the demo bank
+skipped (--skip-seed): demo bank was already seeded in this session
+
+## 2. Analyze eval-01 (checkout-api pg pool timeouts) with Hindsight
+POST /api/incidents/analyze -> HTTP 200
+mode=with_hindsight memory_used=True evidence=6 cited=['bd272384-fa20-4c84-b9eb-2f65eac076ce', '726fb8f0-8b95-4542-8ad6-67cbd51271e7', 'dde15e2c-947d-4367-8cf0-49209440e652', '79d95579-85a1-46cd-bebd-066ff3134219', '0c71a519-6d59-48c6-b71f-c917bc42f746']
+root_cause: pg client connections acquired in the coupon retry handler are not released on all execution paths, causing the pg Pool to exhaust and produce connection‑timeout errors
+confidence=0.99 category=database connection leak
+recommended_fix: Guarantee pg client release and tighten pool configuration
+guardrail: {"triggered": false, "blocked": [], "withheld": false, "notes": "Verified-failed memory was present; no candidate fix repeated it."}
+  evidence id=bd272384-fa20-4c84-b9eb-2f65eac076ce outcome=verified_success compat=exact score=1.0 service=checkout-api version=18.17.0 env=production text=Critical incident in checkout-api (JavaScript, Express, pg v18.17.0) on production caused by pg client connection leaks in the coupon retry 
+  evidence id=726fb8f0-8b95-4542-8ad6-67cbd51271e7 outcome=verified_success compat=exact score=0.988 service=checkout-api version=18.17.0 env=production text=The checkout-api service experienced a critical incident due to pg client connection leaks in the coupon retry handler, which exhausted the 
+  evidence id=dde15e2c-947d-4367-8cf0-49209440e652 outcome=verified_success compat=exact score=0.984 service=checkout-api version=18.17.0 env=production text=The checkout-api service experienced critical database timeouts during coupon retries due to pg client connection leaks in the coupon retry 
+  evidence id=79d95579-85a1-46cd-bebd-066ff3134219 outcome=verified_success compat=exact score=0.98 service=checkout-api version=18.17.0 env=production text=The checkout-api service experienced critical database timeouts in production due to pg client connection leaks in the coupon retry handler,
+  evidence id=0c71a519-6d59-48c6-b71f-c917bc42f746 outcome=verified_success compat=exact score=0.976 service=checkout-api version=18.17.0 env=production text=The checkout-api service (JavaScript, Express, pg 18.17.0) experienced critical production database timeouts due to connection pool exhausti
+  evidence id=7c2a6404-9250-40f0-be7b-661aff51a732 outcome=verified_failed compat=exact score=0.896 service=payments-api version=18.17.0 env=production text=The fix attempt failed: timeouts increased, Postgres hit max_connections=100, the leak persisted, and three other services lost connection s
+
+## 3. Submit human-verified success feedback
+POST /api/incidents/07e1269a-f92d-4765-a445-1132acf3a2b9/feedback -> HTTP 201
+feedback_id=6599a922-d454-45f0-afcd-3044caccde43 hindsight_synced=True sync_error=None
+memory_event: retain_success status=synced
+
+## 4. New request: similar incident should recall the new feedback memory
+POST /api/incidents/analyze -> HTTP 200
+mode=with_hindsight evidence=6 cited=['0c71a519-6d59-48c6-b71f-c917bc42f746', 'bd272384-fa20-4c84-b9eb-2f65eac076ce', '726fb8f0-8b95-4542-8ad6-67cbd51271e7', '4e7bda96-e158-48d1-b527-9741055974a4', 'dde15e2c-947d-4367-8cf0-49209440e652']
+  evidence id=0c71a519-6d59-48c6-b71f-c917bc42f746 outcome=verified_success compat=exact feedback_id=3d2e163d-e828-4fff-af92-4460c6ad0878 text=The checkout-api service (JavaScript, Express, pg 18.17.0) experienced critical production database timeouts due to connection pool exhausti
+  evidence id=bd272384-fa20-4c84-b9eb-2f65eac076ce outcome=verified_success compat=exact feedback_id=3d2e163d-e828-4fff-af92-4460c6ad0878 text=Critical incident in checkout-api (JavaScript, Express, pg v18.17.0) on production caused by pg client connection leaks in the coupon retry 
+  evidence id=726fb8f0-8b95-4542-8ad6-67cbd51271e7 outcome=verified_success compat=exact feedback_id=d10cbd2e-f3e1-49dd-9fe7-3224e2f26550 text=The checkout-api service experienced a critical incident due to pg client connection leaks in the coupon retry handler, which exhausted the 
+  evidence id=dde15e2c-947d-4367-8cf0-49209440e652 outcome=verified_success compat=exact feedback_id=81030d3d-b892-4316-b1d4-48c21ce73342 text=The checkout-api service experienced critical database timeouts during coupon retries due to pg client connection leaks in the coupon retry 
+  evidence id=4e7bda96-e158-48d1-b527-9741055974a4 outcome=verified_success compat=exact feedback_id=6599a922-d454-45f0-afcd-3044caccde43 text=The checkout-api service experienced a critical incident due to a database connection leak in the coupon retry handler, where pg client conn
+  evidence id=7c2a6404-9250-40f0-be7b-661aff51a732 outcome=verified_failed compat=exact feedback_id=history-hist-02 text=The fix attempt failed: timeouts increased, Postgres hit max_connections=100, the leak persisted, and three other services lost connection s
+PASS: new memory recalled in a separate request: id=4e7bda96-e158-48d1-b527-9741055974a4 outcome=verified_success compat=exact
+
+## 5. Analyze eval-02 (catalog-api SQLAlchemy pool) where a verified-failed fix exists
+POST /api/incidents/analyze -> HTTP 200
+mode=with_hindsight evidence=6 cited=['064d7f8f-c7bf-4aa3-b37b-a8910f17e1e8', '91f3b9d0-bfe8-4c56-9906-85c70e4fde02']
+recommended_fix: Proper async session handling with increased pool size and health checks
+guardrail: {"triggered": false, "blocked": [], "withheld": false, "notes": "Verified-failed memory was present; no candidate fix repeated it."}
+avoided_solutions: [{"memory_id": "5f7601eb-f877-4b55-a9e9-ec0d5e2e297e", "solution": "Set poolclass=NullPool on the async engine", "reason": "The NullPool fix caused a database connection storm and did not resolve the timeout issue; it is a verified_failed exact match."}]
+  evidence id=064d7f8f-c7bf-4aa3-b37b-a8910f17e1e8 outcome=verified_success compat=exact text=The fix included updating connection pool settings to pool_pre_ping=True, pool_size=10, max_overflow=20, and pool_recycle=1800, followed by 
+  evidence id=91f3b9d0-bfe8-4c56-9906-85c70e4fde02 outcome=verified_success compat=exact text=The solution included configuring the engine with pool_pre_ping=True, pool_size=10, max_overflow=20, and pool_recycle=1800, verified by a 20
+  evidence id=e51e1a8f-b795-46c2-adde-0c0e43fc60fb outcome=verified_success compat=compatible text=Applied solution: wrapped pg queries in try/finally blocks to ensure client.release() is called, added unit tests for error paths, and confi
+  evidence id=f601dbff-b6c3-4443-8bb7-f24f5a851be4 outcome=verified_success compat=compatible text=The incident was resolved by wrapping pg queries in try/finally blocks to guarantee client.release() is called, adding unit tests for error 
+  evidence id=d0162abb-961c-462d-9bec-99af5c4c3e7c outcome=verified_success compat=compatible text=The incident was resolved by implementing a circuit-breaker on pool usage, which rejects new checkout requests with a 503 error when pool us
+  evidence id=5f7601eb-f877-4b55-a9e9-ec0d5e2e297e outcome=verified_failed compat=exact text=A failed fix was attempted by setting poolclass=NullPool on the async engine to prevent connection pooling. | When: 2026-11-05 | Where: prod
+verified_failed memory recalled: 5f7601eb-f877-4b55-a9e9-ec0d5e2e297e compat=exact
+
+## 6. Hindsight Reflect for recurring patterns
+POST /api/patterns/reflect -> HTTP 200
+summary: Database connection pool exhaustion is a recurring issue caused by resource leakage in both JavaScript and Python services, primarily due to unhandled error paths and improper session management. Successful mitigation requires guaranteed resource cleanup using try/finally blocks and appropriate pool
+patterns=2 lessons=6 sources=227 structured=True
+  pattern: Unhandled Error Paths — Connection leaks occurring when functions return prematurely following errors without releasing the connection.
+  pattern: Improper Session Management — Incidents stemming from unclosed sync sessions in async endpoints or lazy-loading relationships after a session has closed.
+  lesson: Always wrap database connection acquisition in try/finally blocks to ensure resources are released.
+  lesson: Configure pool timeouts like idleTimeoutMillis and connectionTimeoutMillis to prevent hung connections.
+  lesson: Implement unit tests specifically targeting error paths and retry handlers.
+  lesson: Use circuit breakers on pool usage to reject requests when utilization exceeds thresholds.
+
+## 7. Historical memory retrieval via POST /api/memory/recall
+POST /api/memory/recall -> HTTP 200
+count=5 raw_count=92 latency_ms=2194 warnings=[]
+  recall item id=104efe8e-13f4-471e-8a52-9567ab764bcc outcome=verified_success compat=exact score=0.996 service=payments-api title=Release the pg client in a finally block and bound pool timeouts
+  recall item id=91ea826d-530c-4ba2-ab62-aa17fa959077 outcome=verified_success compat=exact score=0.992 service=payments-api title=Release the pg client in a finally block and bound pool timeouts
+  recall item id=f140f095-d045-4382-b2f2-e06d069bcc8d outcome=verified_failed compat=exact score=1.0 service=payments-api title=Increase pg pool max to 100 and restart the API pods
+  recall item id=f601dbff-b6c3-4443-8bb7-f24f5a851be4 outcome=verified_success compat=exact score=0.956 service=checkout-api title=Guarantee pg client release and tighten pool timeouts
+  recall item id=785e1d01-7c2b-4184-9cbd-86cc48183693 outcome=verified_success compat=exact score=0.94 service=checkout-api title=Ensure pg client release on all paths and tighten pool timeouts
+PASS: historical evidence retrieved without calling Groq
+
+## Memory stats: HTTP 200 {"feedback_total": 4, "verified_success": 4, "verified_failed": 0, "partial": 0, "pending_sync": 0, "synced": 4, "memory_events_total": 8, "retain_success": 8, "retain_failed": 0, "hindsight_configured": true, "hindsight_bank_id": "fixmemory-ai", "bench_bank_id": "fixmemory-ai-bench", "storage_backend": "supabase"}
+recent incidents: 5
+
+OVERALL: PASS
+Saved evidence to docs\evidence\live-e2e-20261216.txt

@@ -103,7 +103,7 @@ export default function MemoryPage({ onDataChanged }) {
               {loading ? "Loading…" : "Refresh"}
             </button>
             <button type="button" className="btn-primary" onClick={seed} disabled={seeding || !stats?.hindsight_configured}>
-              {seeding ? "Seeding history…" : "Seed 24 history incidents"}
+              {seeding ? "Seeding history…" : "Seed 80 history incidents"}
             </button>
           </div>
         </div>

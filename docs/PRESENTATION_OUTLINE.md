@@ -55,7 +55,7 @@ Use `docs/DEMO_SCRIPT.md` (5 minutes):
 
 ## Slide 7 — Real benchmark (Innovation 30%, Technical 20%)
 
-- Method: 24 synthetic history incidents seeded into the benchmark bank; 12 held-out evaluation incidents never seeded; same model, prompt, JSON schema and guardrail; memory on vs off; deterministic keyword-group scoring; one run per incident per mode.
+- Method: 80 synthetic memory-training incidents seeded into the benchmark bank; 20 held-out evaluation incidents never seeded; same model, prompt, JSON schema and guardrail; memory on vs off; deterministic keyword-group scoring; one run per incident per mode.
 - Show the real table from `docs/BENCHMARK.md` (root-cause match, fix relevance, quality, forbidden-fix avoidance, grounding, memory hit rate, guardrail triggers, latency, tokens).
 - Limitations stated openly: synthetic data, small sample, single run, keyword scoring, higher latency with memory. Raw per-incident outputs are in `data/benchmark_results.json`.
 

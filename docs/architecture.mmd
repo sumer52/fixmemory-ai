@@ -23,6 +23,6 @@ flowchart LR
     API -.->|SQLite fallback| SQ[(Local SQLite)]
 
     subgraph Data[Synthetic datasets]
-        H[24 history incidents] -->|seed only| HS
+        H[80 memory-training incidents] -->|seed only| HS
         E[12 held-out evaluation incidents] -->|never seeded| BEN
     end

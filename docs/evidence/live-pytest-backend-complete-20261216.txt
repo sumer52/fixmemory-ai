@@ -1,0 +1,12 @@
+model=openai/gpt-oss-120b latency_ms=763 usage={'input_tokens': 128, 'output_tokens': 77, 'total_tokens': 205}
+.retain usage: {'input_tokens': 2352, 'output_tokens': 722, 'total_tokens': 3074, 'cached_tokens': 1975, 'thoughts_tokens': 0}
+recall match id=9437bba8-e759-4b2c-a898-e281b4528fd1 type=world score=0.92
+.reflect usage={'input_tokens': 31893, 'output_tokens': 753, 'total_tokens': 32646, 'cached_tokens': 7532, 'thoughts_tokens': 0} sources=25
+.supabase live roundtrip ok: incident=89c5e87a-4ce8-4420-8698-59cde48b2985 analysis=37d008f6-47e1-460e-b7c3-c391d0e9f61c feedback=cf47c4e9-1615-400d-a64b-084c86ce15ac event=a5db7282-7405-4803-877d-c703d1862a49
+.
+============================== warnings summary ===============================
+.venv\Lib\site-packages\fastapi\testclient.py:1
+  C:\Users\sumer\Downloads\4.0\backend\.venv\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html

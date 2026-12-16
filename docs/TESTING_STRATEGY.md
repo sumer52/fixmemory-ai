@@ -112,7 +112,7 @@ Cleanup is manual. The test bank is not the demo bank.
 
 **Live benchmark (Phase 3)**
 
-1. Seed 24 history records into `fixmemory-ai-bench` (idempotent by `document_id`).
+1. Seed 80 history records into `fixmemory-ai-bench` (idempotent by `document_id`).
 2. Run 12 eval incidents in both modes.
 3. Save raw outputs and report. The report must show the actual model, date, counts and token usage.
 

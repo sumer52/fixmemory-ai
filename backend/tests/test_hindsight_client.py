@@ -173,6 +173,96 @@ async def test_invalid_json_raises_safe_error(settings):
     await client.aclose()
 
 
+async def test_wait_for_operation_polls_until_completed(settings):
+    statuses = iter(["pending", "processing", "completed"])
+    seen_paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_paths.append(request.url.path)
+        if request.method == "PUT":
+            return httpx.Response(200, json={"bank_id": "my-bank"})
+        return httpx.Response(200, json={"operation_id": "op-1", "status": next(statuses)})
+
+    client = HindsightClient(settings, transport=httpx.MockTransport(handler))
+    result = await client.wait_for_operation("my-bank", "op-1", timeout=5, initial_interval=0.01, max_interval=0.02)
+    assert result["status"] == "completed"
+    assert result["polls"] == 3
+    assert seen_paths[-1] == "/v1/default/banks/my-bank/operations/op-1"
+    await client.aclose()
+
+
+async def test_wait_for_operation_raises_safe_error_on_failure(settings):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT":
+            return httpx.Response(200, json={"bank_id": "my-bank"})
+        return httpx.Response(
+            200, json={"operation_id": "op-2", "status": "failed", "error_message": "raw secret hsk_leak"}
+        )
+
+    client = HindsightClient(settings, transport=httpx.MockTransport(handler))
+    with pytest.raises(HindsightError) as error:
+        await client.wait_for_operation("my-bank", "op-2", timeout=2, initial_interval=0.01)
+    assert "failed" in error.value.message.lower()
+    assert "hsk_leak" not in error.value.message
+    await client.aclose()
+
+
+async def test_wait_for_operation_times_out_safely(settings):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT":
+            return httpx.Response(200, json={"bank_id": "my-bank"})
+        return httpx.Response(200, json={"operation_id": "op-3", "status": "processing"})
+
+    client = HindsightClient(settings, transport=httpx.MockTransport(handler))
+    with pytest.raises(HindsightError) as error:
+        await client.wait_for_operation("my-bank", "op-3", timeout=0.05, initial_interval=0.01, max_interval=0.01)
+    assert "did not finish" in error.value.message
+    assert error.value.status_code == 504
+    await client.aclose()
+
+
+async def test_wait_for_recall_polls_until_match(settings):
+    calls = {"recall": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT":
+            return httpx.Response(200, json={"bank_id": "my-bank"})
+        calls["recall"] += 1
+        if calls["recall"] < 3:
+            return httpx.Response(200, json={"results": []})
+        return httpx.Response(200, json={"results": [{"id": "mem-9", "text": "x", "metadata": {"feedback_id": "f-1"}}]})
+
+    client = HindsightClient(settings, transport=httpx.MockTransport(handler))
+    result = await client.wait_for_recall(
+        "my-bank",
+        "query",
+        match=lambda results: any(r.get("metadata", {}).get("feedback_id") == "f-1" for r in results),
+        timeout=5,
+        initial_interval=0.01,
+        max_interval=0.02,
+    )
+    assert result["ready"] is True
+    assert result["attempts"] == 3
+    assert result["results"][0]["id"] == "mem-9"
+    await client.aclose()
+
+
+async def test_wait_for_recall_returns_not_ready_on_timeout(settings):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT":
+            return httpx.Response(200, json={"bank_id": "my-bank"})
+        return httpx.Response(200, json={"results": []})
+
+    client = HindsightClient(settings, transport=httpx.MockTransport(handler))
+    result = await client.wait_for_recall(
+        "my-bank", "query", match=lambda results: bool(results), timeout=0.05, initial_interval=0.01, max_interval=0.02
+    )
+    assert result["ready"] is False
+    assert result["results"] == []
+    assert result["attempts"] >= 1
+    await client.aclose()
+
+
 async def test_halts_protect_timeout(settings):
     def handler(request: httpx.Request) -> httpx.Response:
         if request.method == "PUT":

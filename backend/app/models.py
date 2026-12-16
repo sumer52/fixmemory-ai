@@ -74,3 +74,18 @@ class SeedRequest(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     limit: int = Field(default=24, ge=1, le=100)
+
+
+class RecallRequest(BaseModel):
+    """Search stored incident history in Hindsight for one incident description."""
+
+    model_config = ConfigDict(str_strip_whitespace=True, extra="ignore")
+
+    query: str = Field(min_length=2, max_length=2000, description="Incident text, error signature or question to search for.")
+    service: str = Field(default="", max_length=100, description="Optional service name for compatibility ranking.")
+    version: str = Field(default="", max_length=50, description="Optional version, used for major-version compatibility.")
+    environment: Environment | None = Field(default=None, description="Optional environment for compatibility ranking.")
+    limit: int = Field(default=8, ge=1, le=20, description="Maximum number of ranked evidence records to return.")
+    budget: Literal["low", "mid", "high"] | None = Field(
+        default=None, description="Optional Hindsight recall budget. Defaults to the server setting."
+    )

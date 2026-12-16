@@ -1,0 +1,29 @@
+Hindsight Cloud integration test
+time_utc: 2026-12-16T16:51:46.146745+00:00
+base_url: https://api.hindsight.vectorize.io
+run: 20261216165146-f0afd2
+key_fingerprint_sha256_8: 89095848 (key value is never printed)
+bank_main: fixmemory-ai-test-it-20261216165146-f0afd2
+bank_iso: fixmemory-ai-test-it-20261216165146-f0afd2-iso
+[PASS] retain_success: success=True items_count=1 async=False usage_total_tokens=3084 doc=fixmemory-it-success-20261216165146-f0afd2
+[PASS] retain_failed_solution: success=True doc=fixmemory-it-failed-20261216165146-f0afd2 outcome=verified_failed
+[PASS] retain_historical_evidence: success=True doc=fixmemory-it-history-20261216165146-f0afd2 incident_date=2025-03-14
+[PASS] recall_after_processing_delay: ready=True attempts=1 waited_ms=679 recall_latency_ms=679 results=12 memory_id=45888536-cd0c-4ceb-8c6a-d97d7e4a7aa1
+[PASS] successful_solution_tracking: memory_id=45888536-cd0c-4ceb-8c6a-d97d7e4a7aa1 outcome=verified_success version=20.11.0 environment=staging solution_title='Load REDIS_PASSWORD from env and enable TLS' doc=fixmemory-it-success-20261216165146-f0afd2
+[PASS] failed_solution_tracking: ready=True attempts=1 waited_ms=531 memory_id=cdc225c2-7dc6-4d54-9c27-92c1c365e25d outcome=verified_failed version=18.17.0 environment=production failure_notes='Latency increased and connection timeouts continued.'
+[PASS] historical_evidence_retrieval: ready=True attempts=1 waited_ms=766 memory_id=a54c9bc8-cb6f-40be-88d6-373e32432467 doc=fixmemory-it-history-20261216165146-f0afd2 mentioned_at=2025-03-14T09:30:00+00:00 outcome=verified_success
+[PASS] persistent_memory_across_sessions: fresh_process_exit=0 found=True memory_id=45888536-cd0c-4ceb-8c6a-d97d7e4a7aa1 caller_memory_id=45888536-cd0c-4ceb-8c6a-d97d7e4a7aa1 outcome=verified_success latency_ms=508 results=15
+[PASS] isolation_own_bank_recall: iso_retain_success=True ready=True attempts=1 waited_ms=700 memory_id=513ea9ae-840d-4a30-abaa-c2054b3a6b14
+[PASS] memory_isolation_between_banks: main_bank_leaked_into_iso=[] iso_bank_leaked_into_main=[] iso_recall_count=18
+[PASS] reflect: latency_ms=7709 text_chars=1222 sources=18 usage_total_tokens=27722 structured_output=yes structured_output_error=None source_ids_sample=['45888536-cd0c-4ceb-8c6a-d97d7e4a7aa1', '37de1b9c-7707-4f7a-8313-5f2527c8ca48', '7c9eab7d-2aec-48b3-be6c-9702771976b9']
+[PASS] auth_failure_handled: upstream_status=401 status_code=502 message='Hindsight rejected the API key (HTTP 401). Check HINDSIGHT_API_KEY.'
+[PASS] timeout_handled: elapsed_ms=2323 status_code=502 upstream_status=None message='Hindsight did not respond in time. Memory is unavailable for this request.'
+[PASS] async_retain_queued: success=True async=True operation_id=ba287bd2-13f9-44a2-91fd-2ed9a96d4e14 doc=fixmemory-it-async-20261216165146-f0afd2
+[PASS] async_operation_completed: operation_id=ba287bd2-13f9-44a2-91fd-2ed9a96d4e14 status=completed polls=5 waited_ms=10832 completed_at=2026-12-16T16:52:33.462789+00:00
+[PASS] async_retain_recalled_after_delay: ready=True attempts=1 waited_ms=725 memory_id=53fb706b-d1c3-4b98-ae03-4608e7c1f393
+cleanup: deleted temporary bank fixmemory-ai-test-it-20261216165146-f0afd2
+cleanup: deleted temporary bank fixmemory-ai-test-it-20261216165146-f0afd2-iso
+[PASS] no_api_key_in_output: key_fingerprint_sha256_8=89095848 leaked=False
+
+summary: passed=17 failed=0 elapsed_ms=55348
+RESULT: PASS - real Hindsight Cloud integration verified

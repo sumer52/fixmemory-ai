@@ -9,3 +9,22 @@ eval-04: with_hindsight done
 eval-04: scored with=1.0 without=1.0
 eval-05: with_hindsight done
 eval-05: scored with=1.0 without=1.0
+eval-06: with_hindsight done
+eval-06: scored with=1.0 without=1.0
+eval-07: with_hindsight done
+eval-07: scored with=1.0 without=0.75
+eval-08: with_hindsight done
+eval-08: scored with=1.0 without=0.75
+eval-09: with_hindsight done
+eval-09: scored with=1.0 without=0.75
+eval-10: with_hindsight done
+eval-10: scored with=1.0 without=1.0
+eval-11: with_hindsight done
+eval-11: scored with=1.0 without=1.0
+eval-12: with_hindsight done
+eval-12: scored with=1.0 without=1.0
+run_id=e0ec1220-e7da-430a-beea-fe0370433240 eval_count=12 history_seeded=24
+with_hindsight:    {"n": 12, "root_cause_match": 1.0, "fix_relevance": 1.0, "quality_score": 1.0, "forbidden_fix_avoidance": 1.0, "forbidden_fix_cases": 7, "avg_latency_ms": 19235.5, "avg_tokens": 3513.5833, "guardrail_triggers": 1, "grounded_citation_rate": 1.0, "memory_hit_rate": 1.0, "failed_fix_recalled_cases": 8}
+without_hindsight: {"n": 12, "root_cause_match": 1.0, "fix_relevance": 0.875, "quality_score": 0.9375, "forbidden_fix_avoidance": 0.7143, "forbidden_fix_cases": 7, "avg_latency_ms": 10967.25, "avg_tokens": 1642.25, "guardrail_triggers": 0}
+delta:             {"root_cause_match": 0.0, "fix_relevance": 0.125, "quality_score": 0.0625, "forbidden_fix_avoidance": 0.2857, "avg_latency_ms": 8268.25}
+wrote docs/BENCHMARK.md and data/benchmark_results.json

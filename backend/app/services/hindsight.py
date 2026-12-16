@@ -169,8 +169,19 @@ class HindsightClient:
         )
         self._ensured.add(bank_id)
 
+    async def delete_bank(self, bank_id: str) -> None:
+        """Delete a bank. Used by the integration test to clean up temporary banks."""
+        if not self.configured:
+            raise NotConfiguredError(NOT_CONFIGURED)
+        await self._request("DELETE", f"/v1/default/banks/{quote(bank_id, safe='')}")
+        self._ensured.discard(bank_id)
+
     async def retain(self, bank_id: str, items: list[dict[str, Any]], async_: bool = False) -> dict[str, Any]:
-        """Store memory items. Synchronous by default so recall sees them at once."""
+        """Store memory items. Synchronous by default so recall sees them at once.
+
+        With async_=True Hindsight returns an operation_id. Use wait_for_operation()
+        to wait for processing, because memory is not recallable until it completes.
+        """
         if not items:
             raise HindsightError("No memory items were given to retain.", status_code=400)
         await self.ensure_bank(bank_id)
@@ -302,3 +313,114 @@ class HindsightClient:
             "latency_ms": int((time.perf_counter() - started) * 1000),
             "bank_id": bank_id,
         }
+
+    async def get_operation(self, bank_id: str, operation_id: str) -> dict[str, Any]:
+        """Read one async operation: pending, processing, completed, failed, cancelled or not_found."""
+        clean_id = (operation_id or "").strip()
+        if not clean_id:
+            raise HindsightError("Hindsight operation ID is empty.", status_code=400)
+        data = await self._request(
+            "GET",
+            f"/v1/default/banks/{quote(bank_id, safe='')}/operations/{quote(clean_id, safe='')}",
+        )
+        return {
+            "operation_id": str(data.get("operation_id") or clean_id),
+            "status": str(data.get("status") or "unknown"),
+            "operation_type": data.get("operation_type"),
+            "error_message": data.get("error_message"),
+            "created_at": data.get("created_at"),
+            "completed_at": data.get("completed_at"),
+        }
+
+    async def wait_for_operation(
+        self,
+        bank_id: str,
+        operation_id: str,
+        *,
+        timeout: float = 180.0,
+        initial_interval: float = 1.0,
+        max_interval: float = 5.0,
+    ) -> dict[str, Any]:
+        """Poll an async Retain operation until it completes.
+
+        Memory processing delays are normal. Poll with backoff up to `timeout` seconds.
+        Raises HindsightError with a safe message on failure, cancellation or timeout.
+        """
+        started = time.monotonic()
+        deadline = started + max(0.1, float(timeout))
+        interval = max(0.1, float(initial_interval))
+        polls = 0
+        last_status = "unknown"
+        while True:
+            polls += 1
+            try:
+                operation = await self.get_operation(bank_id, operation_id)
+            except HindsightError as exc:
+                # A timeout or transient upstream error is worth one more poll until the deadline.
+                if time.monotonic() >= deadline:
+                    raise
+                operation = {"status": "unknown", "operation_id": operation_id, "error_message": None}
+                last_status = f"poll_error:{exc.upstream_status or exc.status_code}"
+            status = operation.get("status") or "unknown"
+            if status not in {"unknown"}:
+                last_status = status
+            if status == "completed":
+                return {
+                    **operation,
+                    "polls": polls,
+                    "waited_ms": int((time.monotonic() - started) * 1000),
+                }
+            if status in {"failed", "cancelled", "not_found"}:
+                raise HindsightError(
+                    f"Hindsight memory processing {status} (operation {operation_id}). Check the operation and retry.",
+                    status_code=502,
+                    upstream_status=409 if status == "failed" else 404,
+                )
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise HindsightError(
+                    f"Hindsight memory processing did not finish in {int(timeout)}s "
+                    f"(operation {operation_id}, last status {last_status}). Try again shortly.",
+                    status_code=504,
+                )
+            await asyncio.sleep(min(interval, remaining))
+            interval = min(interval * 1.5, max(0.1, float(max_interval)))
+
+    async def wait_for_recall(
+        self,
+        bank_id: str,
+        query: str,
+        *,
+        match: Any = None,
+        timeout: float = 60.0,
+        initial_interval: float = 1.0,
+        max_interval: float = 5.0,
+        budget: str | None = None,
+        max_tokens: int | None = None,
+    ) -> dict[str, Any]:
+        """Poll Recall until a predicate matches, to absorb memory processing delays.
+
+        `match` is a callable that takes the list of recalled results and returns True when
+        the expected memory is visible. If no match happens before `timeout`, the last
+        recall result is returned with ready=False so the caller can degrade safely.
+        """
+        started = time.monotonic()
+        deadline = started + max(0.1, float(timeout))
+        interval = max(0.1, float(initial_interval))
+        attempts = 0
+        while True:
+            attempts += 1
+            result = await self.recall(bank_id, query, budget=budget, max_tokens=max_tokens)
+            matched = True if match is None else bool(match(result["results"]))
+            ready = matched or time.monotonic() >= deadline
+            if matched or ready:
+                result.update(
+                    {
+                        "ready": matched,
+                        "attempts": attempts,
+                        "waited_ms": int((time.monotonic() - started) * 1000),
+                    }
+                )
+                return result
+            await asyncio.sleep(min(interval, max(0.0, deadline - time.monotonic())))
+            interval = min(interval * 1.5, max(0.1, float(max_interval)))

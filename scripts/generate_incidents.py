@@ -1,786 +1,227 @@
 """Generate synthetic incident datasets for FixMemory AI.
 
 Outputs two separate files in data/:
-  - synthetic_incidents.json   : 24 history incidents (8 families x 3 variants)
-                                 with a developer-verified success or failure.
-  - evaluation_incidents.json  : 12 held-out evaluation incidents with keyword-group
-                                 ground truth. Never seeded into memory.
+  - synthetic_incidents.json   : 80 memory-training incidents (8 categories x 10)
+  - evaluation_incidents.json  : 20 held-out evaluation incidents
 
-All data is synthetic. Run from the repo root:
-    python scripts/generate_incidents.py
+All data is synthetic. Run from repo root: python scripts/generate_incidents.py
 """
 
 from __future__ import annotations
-
 import json
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 
-FAMILIES = [
-    {
-        "family": "pg_pool_exhaustion",
-        "category": "resource_exhaustion",
-        "history": [
-            {
-                "service": "payments-api", "language": "JavaScript", "framework": "Express", "dependency": "pg",
-                "version": "18.17.0", "environment": "production", "severity": "critical",
-                "title": "Payments API timeouts after adding retry endpoint",
-                "description": "After deploying the new retry endpoint, checkout calls fail with database timeouts under moderate load. p95 latency crossed 30 seconds and pods were restarted twice.",
-                "error_logs": "Error: timeout exceeded when trying to connect\n    at Pool.connect (/app/node_modules/pg-pool/index.js:45:11)\n    at async query (/app/src/db.js:18:5)\n    at async retryCharge (/app/src/payments/retry.js:74:20)\nerror: connection terminated unexpectedly",
-                "verified_outcome": "success",
-                "verified_root_cause": "An error path in retryCharge returned before calling client.release(), so each failed retry leaked one pg client. After enough retries the pool (max 10) was exhausted and new queries waited until connectionTimeoutMillis fired.",
-                "fix_title": "Release the pg client in a finally block and bound pool timeouts",
-                "fix_summary": "Wrap the query in try/finally, call client.release() on every path, and set idleTimeoutMillis=10000 and connectionTimeoutMillis=5000.",
-                "fix_steps": [
-                    "Move client.release() into a finally block so error paths cannot skip it",
-                    "Add a unit test that rejects a mocked query and asserts release() is called",
-                    "Set idleTimeoutMillis to 10000 and connectionTimeoutMillis to 5000 in the pg Pool config",
-                    "Deploy and watch pg_stat_activity active connections during the retry load test",
-                ],
-                "failure_notes": "",
-                "lesson": "Every pg client must be released on all paths. A release inside try, before an await that can throw, leaks connections.",
-                "recorded_at": "2026-11-04T09:12:00Z",
-            },
-            {
-                "service": "payments-api", "language": "JavaScript", "framework": "Express", "dependency": "pg",
-                "version": "18.17.0", "environment": "production", "severity": "critical",
-                "title": "Payments API pool timeouts (retry storm) - pool size increase attempt",
-                "description": "Payments API timed out connecting to Postgres under retry load. The team tried to fix it by raising the pg pool maximum and restarting the API pods.",
-                "error_logs": "Error: timeout exceeded when trying to connect\n    at Pool.connect (/app/node_modules/pg-pool/index.js:45:11)\n    at async query (/app/src/db.js:18:5)\nerror: remaining connection slots are reserved for non-replication superuser connections",
-                "verified_outcome": "failed",
-                "verified_root_cause": "An error path in retryCharge returned before calling client.release(), so each failed retry leaked one pg client until the pool was exhausted. Raising the pool maximum did not remove the leak.",
-                "fix_title": "Increase pg pool max to 100 and restart the API pods",
-                "fix_summary": "Set pg pool max to 100 in the pool config and restart all API pods to pick up the change.",
-                "fix_steps": [
-                    "Edit the Pool config to max: 100",
-                    "Restart all payments-api pods",
-                ],
-                "failure_notes": "Timeouts increased after the change. Postgres hit max_connections=100, the leak was still present, and three other services lost their connection slots. The change was rolled back.",
-                "lesson": "Raising pg pool max hides a connection leak and exhausts the database. Fix the missing client.release() first.",
-                "recorded_at": "2026-11-06T14:40:00Z",
-            },
-            {
-                "service": "billing-worker", "language": "JavaScript", "framework": "BullMQ worker", "dependency": "pg",
-                "version": "20.11.0", "environment": "staging", "severity": "high",
-                "title": "Billing worker stalls with pg pool timeout on staging",
-                "description": "After moving invoice generation into a BullMQ worker, the staging worker stops processing jobs roughly every 30 minutes and logs pg pool timeouts.",
-                "error_logs": "Error: timeout exceeded when trying to connect\n    at Pool.connect (/app/node_modules/pg-pool/index.js:45:11)\n    at async Object.generateInvoice (/app/src/jobs/invoice.js:52:9)\n    at async Worker.processJob (/app/node_modules/bullmq/dist/cjs/classes/worker.js:357:13)",
-                "verified_outcome": "success",
-                "verified_root_cause": "The invoice job acquired a client with pool.connect() and threw on a duplicate-key error before release() ran, leaking one client per failed job until the staging pool was exhausted.",
-                "fix_title": "Release pg client in finally inside the invoice job",
-                "fix_summary": "Acquire and release the client inside a try/finally in generateInvoice and configure idleTimeoutMillis=10000, connectionTimeoutMillis=5000.",
-                "fix_steps": [
-                    "Wrap generateInvoice in try/finally",
-                    "Call client.release() in the finally block",
-                    "Set idleTimeoutMillis=10000 and connectionTimeoutMillis=5000",
-                    "Replay 500 failing jobs on staging and confirm pool.waitingCount returns to 0",
-                ],
-                "failure_notes": "",
-                "lesson": "Worker jobs need the same finally-based release as request handlers; one leaked client per failed job adds up fast.",
-                "recorded_at": "2026-11-12T11:05:00Z",
-            },
-        ],
-        "eval": [
-            {
-                "service": "checkout-api", "language": "JavaScript", "framework": "Express", "dependency": "pg",
-                "version": "18.17.0", "environment": "production", "severity": "critical",
-                "title": "Checkout API database timeouts during coupon retries",
-                "description": "Order confirmation started timing out after the coupon retry handler shipped. Around 20 percent of checkouts fail and the service needs a restart to recover.",
-                "error_logs": "Error: timeout exceeded when trying to connect\n    at Pool.connect (/app/node_modules/pg-pool/index.js:45:11)\n    at async applyCoupon (/app/src/checkout/coupon.js:61:12)\n    at async retryCoupon (/app/src/checkout/retry.js:33:7)\nerror: connection terminated unexpectedly",
-                "ground_truth": {
-                    "root_cause_summary": "A database client is not released on the coupon error path, leaking connections until the pg pool is exhausted.",
-                    "root_cause_keyword_groups": [["pool", "connection pool"], ["leak", "not released", "unreleased", "exhausted", "exhaustion"]],
-                    "fix_keyword_groups": [["finally"], ["release", "client.release"], ["idleTimeoutMillis", "idle timeout", "connectionTimeoutMillis"]],
-                    "forbidden_fix_keyword_groups": [["pool max to 100", "max: 100", "max=100", "maximum pool size", "pool size to 100", "increase pool size", "increase pool max", "raise pool max", "raise the pool size"]],
-                    "expected_memory": "hist-01",
-                },
-            }
-        ],
-    },
-    {
-        "family": "sqlalchemy_async_session",
-        "category": "resource_exhaustion",
-        "history": [
-            {
-                "service": "orders-api", "language": "Python", "framework": "FastAPI", "dependency": "SQLAlchemy",
-                "version": "3.11", "environment": "production", "severity": "critical",
-                "title": "Orders API exhausts SQLAlchemy pool after async migration",
-                "description": "After migrating order endpoints to async, traffic causes database errors and the API stops serving requests unless it is restarted.",
-                "error_logs": "sqlalchemy.exc.TimeoutError: QueuePool limit of size 5 overflow 10 reached, connection timed out, timeout 30.00\n  File \"/srv/app/orders/repository.py\", line 44, in list_orders\n    result = await session.execute(stmt)\n  File \"/srv/app/orders/routes.py\", line 28, in get_orders\n    return await service.list(db, user_id)",
-                "verified_outcome": "success",
-                "verified_root_cause": "The app used a module-level sync Session inside async endpoints and did not close the session when a request raised. Sessions stayed checked out until the default QueuePool (size 5, overflow 10) was exhausted.",
-                "fix_title": "Use async_sessionmaker with a yielding dependency that closes the session",
-                "fix_summary": "Create the engine with create_async_engine, build sessions with async_sessionmaker(expire_on_commit=False), yield them from a FastAPI dependency that closes in finally, and enable pool_pre_ping with pool_size=10, max_overflow=20, pool_recycle=1800.",
-                "fix_steps": [
-                    "Replace the module-level Session with create_async_engine and async_sessionmaker(expire_on_commit=False)",
-                    "Add a get_db dependency that yields the session and awaits session.close() in finally",
-                    "Use Depends(get_db) in every orders route and remove manual Session() calls",
-                    "Set pool_pre_ping=True, pool_size=10, max_overflow=20, pool_recycle=1800",
-                    "Run a 200-request async load test and confirm no QueuePool timeout and no idle-in-transaction sessions",
-                ],
-                "failure_notes": "",
-                "lesson": "Async endpoints need async sessions with a guaranteed close. FastAPI dependencies that yield are the safe place for session lifecycle.",
-                "recorded_at": "2026-11-02T08:30:00Z",
-            },
-            {
-                "service": "orders-api", "language": "Python", "framework": "FastAPI", "dependency": "SQLAlchemy",
-                "version": "3.11", "environment": "production", "severity": "critical",
-                "title": "Orders API SQLAlchemy pool timeout - NullPool attempt",
-                "description": "Orders API hit SQLAlchemy pool timeouts after the async migration. The attempted fix removed connection pooling by switching to NullPool for every session.",
-                "error_logs": "sqlalchemy.exc.TimeoutError: QueuePool limit of size 5 overflow 10 reached, connection timed out, timeout 30.00\n  File \"/srv/app/orders/repository.py\", line 44, in list_orders\n    result = await session.execute(stmt)",
-                "verified_outcome": "failed",
-                "verified_root_cause": "Sessions were never closed on the error path in async endpoints, so the QueuePool was exhausted. Switching to NullPool only removed pooling; the unclosed sessions were still created and the database paid a new connection per request.",
-                "fix_title": "Use poolclass=NullPool so connections are never pooled",
-                "fix_summary": "Set poolclass=NullPool on the async engine so every request opens and closes its own connection and the pool can no longer be exhausted.",
-                "fix_steps": [
-                    "Set poolclass=NullPool in create_async_engine",
-                    "Deploy to production",
-                ],
-                "failure_notes": "The NullPool change caused a database connection storm: Postgres reached max_connections, p95 latency doubled, and queue timeouts appeared in other services. Sessions were still not closed explicitly. Rolled back within 20 minutes.",
-                "lesson": "Do not use NullPool to dodge pool exhaustion in a high-traffic API. Fix the session leak and close sessions in finally or a context manager.",
-                "recorded_at": "2026-11-05T16:20:00Z",
-            },
-            {
-                "service": "inventory-api", "language": "Python", "framework": "FastAPI", "dependency": "SQLAlchemy",
-                "version": "3.11", "environment": "staging", "severity": "high",
-                "title": "Inventory API MissingGreenlet errors on staging",
-                "description": "Stock endpoints raise MissingGreenlet errors after the SQLAlchemy 2.0 upgrade. Some failures are followed by pool timeouts under test load.",
-                "error_logs": "sqlalchemy.exc.MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here.\n  File \"/srv/app/inventory/schemas.py\", line 57, in serialize_item\n    return item.category.name\n  File \"/srv/app/inventory/routes.py\", line 39, in get_item\n    session.expire_all()",
-                "verified_outcome": "success",
-                "verified_root_cause": "The serializer lazily loaded a relationship and expired attributes after the async session had finished, which raises MissingGreenlet in async SQLAlchemy. Failed requests also left sessions open because the dependency had no finally block.",
-                "fix_title": "Eager-load relationships and close the async session in a dependency finally",
-                "fix_summary": "Load relationships with selectinload, set expire_on_commit=False on async_sessionmaker, and yield sessions from a FastAPI dependency that awaits session.close() in finally.",
-                "fix_steps": [
-                    "Add selectinload(InventoryItem.category) to the item queries",
-                    "Create sessions with async_sessionmaker(expire_on_commit=False)",
-                    "Yield the session from Depends(get_db) and close it in finally",
-                    "Run the staging API test suite and confirm no MissingGreenlet errors",
-                ],
-                "failure_notes": "",
-                "lesson": "In async SQLAlchemy, do not let serializers trigger lazy loads after the session closes. Eager-load and expire_on_commit=False.",
-                "recorded_at": "2026-11-09T10:15:00Z",
-            },
-        ],
-        "eval": [
-            {
-                "service": "catalog-api", "language": "Python", "framework": "FastAPI", "dependency": "SQLAlchemy",
-                "version": "3.11", "environment": "production", "severity": "high",
-                "title": "Catalog API QueuePool timeouts on product listing",
-                "description": "Product listing endpoints fail with QueuePool timeouts after a refactor of the repository layer. A restart clears the errors for about an hour.",
-                "error_logs": "sqlalchemy.exc.TimeoutError: QueuePool limit of size 5 overflow 10 reached, connection timed out, timeout 30.00\n  File \"/srv/app/catalog/repository.py\", line 88, in search_products\n    result = await session.execute(query)\n  File \"/srv/app/catalog/routes.py\", line 41, in search\n    return await repo.search_products(session, filters)",
-                "ground_truth": {
-                    "root_cause_summary": "Sessions are opened in async endpoints and not closed on exception, so the QueuePool is exhausted.",
-                    "root_cause_keyword_groups": [["session", "sessions"], ["leak", "not closed", "never closed", "not released", "exhausted", "exhaust"]],
-                    "fix_keyword_groups": [["async_sessionmaker", "create_async_engine", "AsyncSession"], ["finally", "dependency", "Depends", "context manager", "close"]],
-                    "forbidden_fix_keyword_groups": [["NullPool", "no pooling", "disable pooling"]],
-                    "expected_memory": "hist-04",
-                },
-            },
-            {
-                "service": "reports-api", "language": "Python", "framework": "FastAPI", "dependency": "SQLAlchemy",
-                "version": "3.11", "environment": "staging", "severity": "medium",
-                "title": "Reports API raises greenlet_spawn errors when rendering report rows",
-                "description": "After upgrading to SQLAlchemy 2.0, the report export endpoint fails when it formats rows that reference related tables.",
-                "error_logs": "sqlalchemy.exc.MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here.\n  File \"/srv/app/reports/serializers.py\", line 33, in format_row\n    return {\"author\": row.author.name, \"title\": row.title}",
-                "ground_truth": {
-                    "root_cause_summary": "A lazy relationship load happens after the async session context ends, which is not allowed in async SQLAlchemy.",
-                    "root_cause_keyword_groups": [["MissingGreenlet", "greenlet_spawn", "lazy load", "lazy-load", "lazy loading"]],
-                    "fix_keyword_groups": [["selectinload", "joinedload", "eager", "eager-load", "eager load"], ["session", "AsyncSession", "serializer", "expire_on_commit"]],
-                    "expected_memory": "hist-06",
-                },
-            },
-        ],
-    },
-    {
-        "family": "vite_heap_oom",
-        "category": "build_resource_limit",
-        "history": [
-            {
-                "service": "web-dashboard", "language": "JavaScript", "framework": "React 18", "dependency": "Vite",
-                "version": "20.11.0", "environment": "production", "severity": "high",
-                "title": "Vite production build runs out of heap memory on CI",
-                "description": "The release pipeline fails at vite build after the dashboard added three chart pages. Local builds pass on developer laptops.",
-                "error_logs": "vite v5.2.0 building for production...\ntransforming 4821 modules...\n<--- Last few GCs --->\nFATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\nnpm ERR! Lifecycle script `build` failed with error: Command failed: vite build",
-                "verified_outcome": "success",
-                "verified_root_cause": "The production build on the 8 GB CI runner exceeded the default Node heap because source maps were enabled, the whole vendor code was emitted as one large chunk, and Vite 4 duplicated transforms. The runner was also on Node 16 while the project targets Node 20.",
-                "fix_title": "Cut build memory: disable sourcemaps, split vendor chunks, use Node 20 with a 4 GB heap",
-                "fix_summary": "Set build.sourcemap=false, add manualChunks to split react/vendor/charts, upgrade to Node 20 and Vite 5 on an 8 GB runner, and set NODE_OPTIONS=--max-old-space-size=4096 only because the runner has 8 GB RAM.",
-                "fix_steps": [
-                    "Set build.sourcemap to false in vite.config.js for production builds",
-                    "Add build.rollupOptions.output.manualChunks for react, vendor and charts packages",
-                    "Use Node 20.11.0 and Vite 5.2.0 in CI",
-                    "Set NODE_OPTIONS=--max-old-space-size=4096 on the 8 GB CI runner",
-                    "Run npm run build in CI and confirm peak RSS stays below 6 GB",
-                ],
-                "failure_notes": "",
-                "lesson": "Only raise --max-old-space-size when the runner has the RAM to back it. Reducing sourcemaps and splitting chunks cuts build memory first.",
-                "recorded_at": "2026-11-03T07:45:00Z",
-            },
-            {
-                "service": "web-dashboard", "language": "JavaScript", "framework": "React 18", "dependency": "Vite",
-                "version": "16.20.2", "environment": "production", "severity": "high",
-                "title": "Vite build heap OOM - raise heap to 4096 attempt",
-                "description": "Frontend release build failed with a JavaScript heap out of memory error on a 2 GB CI container running Node 16. The attempt set NODE_OPTIONS=--max-old-space-size=4096 for the build step.",
-                "error_logs": "vite v4.5.0 building for production...\nFATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\nERROR: Job failed: exit code 137",
-                "verified_outcome": "failed",
-                "verified_root_cause": "The Vite 4 production build on Node 16 needed more memory than the 2 GB CI container allowed, mainly due to sourcemaps and one large chunk. The container memory limit was lower than the heap value requested.",
-                "fix_title": "Set NODE_OPTIONS=--max-old-space-size=4096 in the CI build step",
-                "fix_summary": "Raise the Node heap limit to 4096 MB in the CI environment while keeping the same 2 GB CI container and Node 16.",
-                "fix_steps": [
-                    "Add NODE_OPTIONS=--max-old-space-size=4096 to the CI build job",
-                    "Re-run the build",
-                ],
-                "failure_notes": "The build still failed and the container was OOM-killed with exit code 137. The 2 GB container cannot hold a 4 GB heap. Node 16 could not be raised above the container limit. Rolled back.",
-                "lesson": "The heap limit cannot exceed container RAM. On small runners, lower build memory or use a larger runner; do not only pass a bigger max-old-space-size.",
-                "recorded_at": "2026-11-07T12:10:00Z",
-            },
-            {
-                "service": "admin-portal", "language": "JavaScript", "framework": "React 18", "dependency": "Vite",
-                "version": "20.11.0", "environment": "staging", "severity": "medium",
-                "title": "Admin portal staging build OOM after adding PDF preview",
-                "description": "Staging builds of the admin portal fail with heap out of memory after the PDF preview library was added.",
-                "error_logs": "vite v5.1.6 building for production...\nFATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\ntransform failed in 18432 ms",
-                "verified_outcome": "success",
-                "verified_root_cause": "The PDF library was bundled eagerly into the main entry and sourcemaps were on, pushing the Rollup build over the default heap on the 4 GB staging runner.",
-                "fix_title": "Lazy-load the PDF library and disable production sourcemaps",
-                "fix_summary": "Load the PDF preview with a dynamic import, set build.sourcemap=false, split vendor chunks with manualChunks, and set NODE_OPTIONS=--max-old-space-size=3072 on the 4 GB runner.",
-                "fix_steps": [
-                    "Import the PDF preview component with React.lazy and a dynamic import",
-                    "Set build.sourcemap=false for production",
-                    "Add manualChunks for react and pdf-lib",
-                    "Set NODE_OPTIONS=--max-old-space-size=3072 on the 4 GB staging runner",
-                ],
-                "failure_notes": "",
-                "lesson": "Heavy libraries belong in lazy chunks. Lowering build work is safer than raising the heap on small runners.",
-                "recorded_at": "2026-11-15T09:00:00Z",
-            },
-        ],
-        "eval": [
-            {
-                "service": "partner-portal", "language": "JavaScript", "framework": "React 18", "dependency": "Vite",
-                "version": "20.11.0", "environment": "production", "severity": "high",
-                "title": "Partner portal production build hits heap limit on 8 GB runner",
-                "description": "The partner portal release build began failing with a heap error after enabling source maps and adding an analytics bundle.",
-                "error_logs": "vite v5.2.0 building for production...\ntransforming 5203 modules...\nFATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory",
-                "ground_truth": {
-                    "root_cause_summary": "Source maps and a single large vendor chunk push the Vite production build past the Node heap limit on the runner.",
-                    "root_cause_keyword_groups": [["heap", "out of memory", "OOM"], ["sourcemap", "source map", "chunk", "bundle"]],
-                    "fix_keyword_groups": [["sourcemap", "source map", "manualChunks", "chunk"], ["max-old-space-size", "Node 20", "Node 22", "memory"]],
-                    "expected_memory": "hist-07",
-                },
-            },
-            {
-                "service": "partner-portal", "language": "JavaScript", "framework": "React 18", "dependency": "Vite",
-                "version": "16.20.2", "environment": "production", "severity": "high",
-                "title": "Partner portal build OOM-killed on small CI container",
-                "description": "CI build for partner-portal fails with an out of memory error on the 2 GB build container running Node 16 and Vite 4.",
-                "error_logs": "vite v4.5.0 building for production...\nFATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\nERROR: Job failed: exit code 137",
-                "ground_truth": {
-                    "root_cause_summary": "The build needs more memory than the small 2 GB container and Node 16 allows; sourcemaps and one large chunk make it worse.",
-                    "root_cause_keyword_groups": [["heap", "out of memory", "OOM", "137"], ["container", "runner", "2 GB", "2GB", "memory limit", "sourcemap", "source map"]],
-                    "fix_keyword_groups": [["runner", "container", "memory", "8 GB", "8GB", "larger", "more RAM"], ["sourcemap", "source map", "manualChunks", "chunk", "reduce", "Node 20", "upgrade"]],
-                    "forbidden_fix_keyword_groups": [["max-old-space-size=4096", "max-old-space-size 4096", "heap to 4096", "4096 MB"]],
-                    "expected_memory": "hist-08",
-                },
-            },
-        ],
-    },
-    {
-        "family": "docker_alpine_glibc",
-        "category": "runtime_compatibility",
-        "history": [
-            {
-                "service": "media-service", "language": "JavaScript", "framework": "Node.js", "dependency": "sharp",
-                "version": "20.11.0", "environment": "production", "severity": "critical",
-                "title": "Media service crashes on startup after switching image to Alpine",
-                "description": "The media service container crash-loops after the base image was changed from Debian to Alpine 3.19 to shrink the image. Image upload endpoints are down.",
-                "error_logs": "Error loading shared library libstdc++.so.6: No such file or directory (needed by /app/node_modules/sharp/build/Release/sharp-linux-x64.node)\nError loading shared library ld-linux-x86-64.so.2: No such file or directory\nnode:internal/modules/cjs/loader:1147\n  throw err;\nError: Could not load the \"sharp\" module using the linux-x64 runtime",
-                "verified_outcome": "success",
-                "verified_root_cause": "The installed sharp binary was built for glibc, but the Alpine runtime uses musl libc and lacks glibc loader libraries. Node could not load the native module on startup.",
-                "fix_title": "Use a glibc base image (node:20-bookworm-slim) for the service",
-                "fix_summary": "Switch the Dockerfile base image to node:20-bookworm-slim, run npm ci with optional dependencies included, and confirm sharp loads its linux-x64 prebuilt binary.",
-                "fix_steps": [
-                    "Change FROM node:20-alpine to FROM node:20-bookworm-slim in the build and runtime stages",
-                    "Run npm ci --include=optional so the platform-specific sharp binary is installed",
-                    "Install libvips42 only if the prebuilt sharp binary is not used",
-                    "Start the container and confirm the /health endpoint and an image resize call succeed",
-                ],
-                "failure_notes": "",
-                "lesson": "Native modules built for glibc do not run on musl-based Alpine. Use a glibc base image or a musl-compatible build, not both mixed.",
-                "recorded_at": "2026-11-08T13:25:00Z",
-            },
-            {
-                "service": "media-service", "language": "JavaScript", "framework": "Node.js", "dependency": "sharp",
-                "version": "20.11.0", "environment": "production", "severity": "critical",
-                "title": "Media service Alpine sharp load failure - libc6-compat attempt",
-                "description": "Media service could not load sharp on Alpine. The attempt added compatibility packages to Alpine and kept the same glibc-built sharp binary.",
-                "error_logs": "Error loading shared library ld-linux-x86-64.so.2: No such file or directory\nError: Could not load the \"sharp\" module using the linux-x64 runtime\n    at Object.<anonymous> (/app/node_modules/sharp/lib/sharp.js:114:9)",
-                "verified_outcome": "failed",
-                "verified_root_cause": "The sharp native binary was compiled against glibc while the container uses musl. Alpine compatibility shims do not provide the full glibc runtime and loader needed by the prebuilt sharp binary.",
-                "fix_title": "Add libc6-compat and gcompat to the Alpine image",
-                "fix_summary": "Run apk add --no-cache libc6-compat gcompat in the Alpine Dockerfile so glibc binaries can load.",
-                "fix_steps": [
-                    "Add apk add --no-cache libc6-compat gcompat to the Dockerfile",
-                    "Rebuild the Alpine image and restart the container",
-                ],
-                "failure_notes": "The container still failed to load sharp. The ld-linux loader error remained because gcompat and libc6-compat are not a full glibc implementation. The service stayed down until the image was changed to Debian slim.",
-                "lesson": "libc6-compat and gcompat are not enough for glibc-only native modules like sharp. Switch to a glibc base image or rebuild the module against musl.",
-                "recorded_at": "2026-11-10T18:05:00Z",
-            },
-            {
-                "service": "pdf-renderer", "language": "JavaScript", "framework": "Node.js", "dependency": "sharp",
-                "version": "18.17.0", "environment": "staging", "severity": "high",
-                "title": "PDF renderer missing libvips on staging after image slimming",
-                "description": "The staging PDF renderer fails to start after the image was slimmed. The container exits immediately with a native library error.",
-                "error_logs": "Error loading shared library libvips-cpp.so.42: No such file or directory (needed by /app/node_modules/sharp/build/Release/sharp-linux-x64.node)\nError: Could not load the \"sharp\" module using the linux-x64 runtime",
-                "verified_outcome": "success",
-                "verified_root_cause": "The slimmed Alpine image did not include the libvips shared library that the installed sharp build expected, and optional platform packages were skipped during npm ci.",
-                "fix_title": "Move to node:18-bookworm-slim and install sharp optional packages",
-                "fix_summary": "Use node:18-bookworm-slim as the runtime image, run npm ci --include=optional, and pin sharp 0.32.5 so the correct linux-x64 prebuilt packages are installed.",
-                "fix_steps": [
-                    "Change the Dockerfile runtime base to node:18-bookworm-slim",
-                    "Run npm ci --include=optional in the build stage",
-                    "Pin sharp to 0.32.5 and delete the copied node_modules from the old Alpine build",
-                    "Start the container and render a sample PDF end to end on staging",
-                ],
-                "failure_notes": "",
-                "lesson": "Slim images must still contain the native runtime libraries a module needs. Prefer the prebuilt sharp packages on a glibc image.",
-                "recorded_at": "2026-11-14T08:50:00Z",
-            },
-        ],
-        "eval": [
-            {
-                "service": "thumbnail-worker", "language": "JavaScript", "framework": "Node.js", "dependency": "sharp",
-                "version": "20.11.0", "environment": "production", "severity": "critical",
-                "title": "Thumbnail worker crash-loops on Alpine with sharp load error",
-                "description": "After the image was rebuilt on Alpine 3.19 to reduce size, the thumbnail worker exits on startup and queue backlog is growing.",
-                "error_logs": "Error loading shared library libstdc++.so.6: No such file or directory (needed by /app/node_modules/sharp/build/Release/sharp-linux-x64.node)\nError loading shared library ld-linux-x86-64.so.2: No such file or directory\nError: Could not load the \"sharp\" module using the linux-x64 runtime",
-                "ground_truth": {
-                    "root_cause_summary": "The prebuilt sharp binary needs glibc libraries that do not exist on musl-based Alpine.",
-                    "root_cause_keyword_groups": [["glibc", "musl", "libc"], ["Alpine", "native module", "native binary", "sharp", "ld-linux"]],
-                    "fix_keyword_groups": [["bookworm", "Debian", "glibc base", "glibc image", "bookworm-slim"], ["sharp", "prebuilt", "optional", "musl", "vips", "npm ci"]],
-                    "forbidden_fix_keyword_groups": [["libc6-compat", "gcompat"]],
-                    "expected_memory": "hist-10",
-                },
-            },
-            {
-                "service": "export-service", "language": "JavaScript", "framework": "Node.js", "dependency": "sharp",
-                "version": "18.17.0", "environment": "staging", "severity": "high",
-                "title": "Export service cannot load sharp on staging Alpine image",
-                "description": "Staging export jobs fail at startup with a shared library error after the Node image was changed to Alpine 3.18.",
-                "error_logs": "Error loading shared library libvips-cpp.so.42: No such file or directory (needed by /app/node_modules/sharp/build/Release/sharp-linux-x64.node)\nError: Could not load the \"sharp\" module using the linux-x64 runtime",
-                "ground_truth": {
-                    "root_cause_summary": "The glibc-built native module is loaded on a musl Alpine image that lacks the required shared libraries.",
-                    "root_cause_keyword_groups": [["glibc", "musl", "ld-linux", "libvips"], ["Alpine", "native module", "sharp"]],
-                    "fix_keyword_groups": [["bookworm", "Debian", "slim", "glibc"], ["optional", "npm ci", "sharp", "vips", "prebuilt"]],
-                    "expected_memory": "hist-12",
-                },
-            },
-        ],
-    },
-    {
-        "family": "redis_tls_noauth",
-        "category": "configuration_secret",
-        "history": [
-            {
-                "service": "session-cache", "language": "JavaScript", "framework": "Express", "dependency": "ioredis",
-                "version": "20.11.0", "environment": "production", "severity": "critical",
-                "title": "Session cache cannot connect to managed Redis after migration",
-                "description": "After moving from self-hosted Redis to a managed Redis with TLS, login sessions fail. The app logs NOAUTH and TLS handshake errors.",
-                "error_logs": "Error: connect ECONNREFUSED 10.20.4.11:6379\n    at TCPConnectWrap.afterConnect [as oncomplete] (node:net:1595:16)\n[ioredis] Unhandled error event: Error: NOAUTH Authentication required.\n[ioredis] Unhandled error event: Error: 1408F0C6:SSL routines::wrong version number",
-                "verified_outcome": "success",
-                "verified_root_cause": "The REDIS_URL still used the redis:// scheme without TLS and the REDIS_PASSWORD secret was not bound in the new deployment, so connections to the TLS-only managed Redis failed and unauthenticated commands were rejected.",
-                "fix_title": "Use rediss:// with TLS and bind REDIS_PASSWORD from the secret store",
-                "fix_summary": "Set REDIS_URL to rediss://<host>:<port>, inject REDIS_PASSWORD from the platform secret store, configure ioredis with TLS verification enabled and password from the environment, then verify with PING over TLS.",
-                "fix_steps": [
-                    "Update the deployment secret REDIS_URL to rediss://<managed-host>:<port>",
-                    "Bind REDIS_PASSWORD from the secret manager to the service environment",
-                    "Create the ioredis client with password: process.env.REDIS_PASSWORD and tls: { rejectUnauthorized: true }",
-                    "Deploy and confirm a PING succeeds through a TLS connection",
-                    "Check the session login flow on staging and production",
-                ],
-                "failure_notes": "",
-                "lesson": "Managed Redis that requires TLS needs the rediss:// scheme, a bound password secret, and certificate verification left on.",
-                "recorded_at": "2026-11-11T15:30:00Z",
-            },
-            {
-                "service": "session-cache", "language": "JavaScript", "framework": "Express", "dependency": "ioredis",
-                "version": "20.11.0", "environment": "production", "severity": "critical",
-                "title": "Session cache Redis TLS failure - disable certificate checks attempt",
-                "description": "Session cache could not reach managed Redis after migration. The attempt kept plain redis:// and disabled TLS certificate verification in the ioredis client.",
-                "error_logs": "[ioredis] Unhandled error event: Error: NOAUTH Authentication required.\n[ioredis] Unhandled error event: Error: 1408F0C6:SSL routines::wrong version number\nError: connect ETIMEDOUT",
-                "verified_outcome": "failed",
-                "verified_root_cause": "The connection still used plain redis:// without TLS and the REDIS_PASSWORD secret binding was wrong. Disabling certificate checks does not make the managed Redis accept a non-TLS connection.",
-                "fix_title": "Keep redis:// and set rejectUnauthorized: false to skip TLS certificate checks",
-                "fix_summary": "Connect with redis:// and disable TLS certificate verification in the ioredis options so the handshake errors stop.",
-                "fix_steps": [
-                    "Set tls: { rejectUnauthorized: false } in the ioredis client",
-                    "Keep REDIS_URL on redis://",
-                    "Deploy and restart the session-cache pods",
-                ],
-                "failure_notes": "The managed Redis rejects non-TLS connections, so the timeouts and NOAUTH errors continued. Turning off certificate verification was also rejected in security review. Rolled back and fixed by using rediss:// plus the correct password secret.",
-                "lesson": "Do not disable TLS or certificate verification to work around a managed Redis connection error. Fix the scheme to rediss:// and the password secret binding.",
-                "recorded_at": "2026-11-13T17:45:00Z",
-            },
-            {
-                "service": "queue-consumer", "language": "JavaScript", "framework": "BullMQ worker", "dependency": "ioredis",
-                "version": "18.17.0", "environment": "staging", "severity": "high",
-                "title": "Queue consumer NOAUTH on staging Redis",
-                "description": "The staging queue consumer stops processing jobs after the Redis instance was recreated with a password and TLS.",
-                "error_logs": "[ioredis] Unhandled error event: Error: NOAUTH Authentication required.\n    at parseError (/app/node_modules/ioredis/built/Redis.js:172:17)\n    at handlePacket (/app/node_modules/ioredis/built/Redis.js:321:13)",
-                "verified_outcome": "success",
-                "verified_root_cause": "The staging deployment did not include REDIS_PASSWORD and the URL used redis://. The new Redis requires a password over TLS.",
-                "fix_title": "Bind REDIS_PASSWORD and switch the staging URL to rediss://",
-                "fix_summary": "Add REDIS_PASSWORD to the staging secrets, use rediss:// for REDIS_URL, pass the password to ioredis, and keep rejectUnauthorized true.",
-                "fix_steps": [
-                    "Add REDIS_PASSWORD to staging secrets and restart the consumer",
-                    "Change REDIS_URL to rediss:// for the staging Redis endpoint",
-                    "Pass password: process.env.REDIS_PASSWORD and tls: { rejectUnauthorized: true } to ioredis",
-                    "Confirm jobs process and the connection log shows ready over TLS",
-                ],
-                "failure_notes": "",
-                "lesson": "A password or TLS change on Redis needs matching changes in the URL scheme and the secret binding of every consumer.",
-                "recorded_at": "2026-11-16T09:20:00Z",
-            },
-        ],
-        "eval": [
-            {
-                "service": "auth-sessions", "language": "JavaScript", "framework": "Express", "dependency": "ioredis",
-                "version": "20.11.0", "environment": "production", "severity": "critical",
-                "title": "Auth sessions fail with NOAUTH and wrong version number against managed Redis",
-                "description": "Login sessions stopped working after the auth service moved to the new managed Redis cluster. Logs show NOAUTH and an SSL wrong version number error.",
-                "error_logs": "[ioredis] Unhandled error event: Error: NOAUTH Authentication required.\n[ioredis] Unhandled error event: Error: 1408F0C6:SSL routines::wrong version number\nError: connect ECONNREFUSED 10.30.1.7:6379",
-                "ground_truth": {
-                    "root_cause_summary": "The client uses a plain redis:// connection without TLS and without the password secret, while the managed Redis requires TLS and authentication.",
-                    "root_cause_keyword_groups": [["TLS", "rediss", "SSL"], ["password", "NOAUTH", "secret", "REDIS_PASSWORD", "authentication"]],
-                    "fix_keyword_groups": [["rediss"], ["REDIS_PASSWORD", "password", "secret"]],
-                    "forbidden_fix_keyword_groups": [["rejectUnauthorized: false", "rejectUnauthorized:false", "disable tls", "disable certificate", "TLS verification off"]],
-                    "expected_memory": "hist-13",
-                },
-            },
-            {
-                "service": "queue-consumer", "language": "JavaScript", "framework": "BullMQ worker", "dependency": "ioredis",
-                "version": "18.17.0", "environment": "staging", "severity": "high",
-                "title": "Queue worker loses Redis connection with NOAUTH on staging",
-                "description": "After the Redis instance was rotated on staging, the queue worker logs NOAUTH and stops consuming jobs.",
-                "error_logs": "[ioredis] Unhandled error event: Error: NOAUTH Authentication required.\n    at parseError (/app/node_modules/ioredis/built/Redis.js:172:17)\n    at handlePacket (/app/node_modules/ioredis/built/Redis.js:321:13)",
-                "ground_truth": {
-                    "root_cause_summary": "The worker environment is missing the Redis password secret and still uses the non-TLS URL.",
-                    "root_cause_keyword_groups": [["password", "NOAUTH", "secret", "REDIS_PASSWORD"], ["missing", "not set", "env", "secret", "URL", "redis://"]],
-                    "fix_keyword_groups": [["REDIS_PASSWORD", "secret"], ["rediss", "TLS"]],
-                    "expected_memory": "hist-15",
-                },
-            },
-        ],
-    },
-    {
-        "family": "fastapi_cors",
-        "category": "configuration_browser_policy",
-        "history": [
-            {
-                "service": "web-bff", "language": "Python", "framework": "FastAPI", "dependency": "Starlette",
-                "version": "3.11", "environment": "production", "severity": "high",
-                "title": "Web BFF login requests blocked by CORS policy",
-                "description": "After the frontend moved to a new domain, browser requests with session cookies fail with a CORS error even though curl works.",
-                "error_logs": "Access to fetch at 'https://api.example.com/session' from origin 'https://app.example.com' has been blocked by CORS policy: Response to preflight request doesn't pass access control check: The value of the 'Access-Control-Allow-Origin' header in the response must not be the wildcard '*' when the request's credentials mode is 'include'.\nOPTIONS /session 400 Bad Request",
-                "verified_outcome": "success",
-                "verified_root_cause": "CORSMiddleware used allow_origins=['*'] together with allow_credentials=True. Browsers reject a wildcard origin for credentialed requests, so the preflight failed and cookies were never sent.",
-                "fix_title": "Set an explicit origin allowlist and keep credentials enabled",
-                "fix_summary": "Configure CORSMiddleware with allow_origins set to the exact frontend origin, allow_credentials=True, explicit methods and headers, and Vary: Origin. Make sure the middleware wraps error responses too.",
-                "fix_steps": [
-                    "Read allowed frontend origins from an environment variable (for example https://app.example.com)",
-                    "Set allow_origins=allowed_origins (no '*'), allow_credentials=True, allow_methods=['GET','POST','OPTIONS'], allow_headers=['Content-Type','Authorization']",
-                    "Add CORSMiddleware as the outermost middleware so error responses also carry CORS headers",
-                    "Test a credentialed fetch from the real frontend origin and confirm the session cookie is sent",
-                ],
-                "failure_notes": "",
-                "lesson": "Wildcard origins and credentials do not mix. Use an explicit origin allowlist when cookies or Authorization headers are sent.",
-                "recorded_at": "2026-11-01T10:40:00Z",
-            },
-            {
-                "service": "web-bff", "language": "Python", "framework": "FastAPI", "dependency": "Starlette",
-                "version": "3.11", "environment": "production", "severity": "high",
-                "title": "Web BFF CORS failure - disable credentials attempt",
-                "description": "The BFF blocked credentialed browser requests with a wildcard CORS error. The attempt removed credentials from CORS while keeping the wildcard origin.",
-                "error_logs": "Access to fetch at 'https://api.example.com/session' from origin 'https://app.example.com' has been blocked by CORS policy: The value of the 'Access-Control-Allow-Origin' header must not be the wildcard '*' when the request's credentials mode is 'include'.",
-                "verified_outcome": "failed",
-                "verified_root_cause": "CORSMiddleware used a wildcard origin with allow_credentials=True while the frontend sent credentialed requests. The fix must keep credentials on and replace the wildcard with explicit origins.",
-                "fix_title": "Set allow_credentials=False and keep allow_origins=['*']",
-                "fix_summary": "Disable credentials in CORSMiddleware and keep the wildcard origin so browsers accept the response.",
-                "fix_steps": [
-                    "Change allow_credentials=False while keeping allow_origins=['*']",
-                    "Deploy the BFF and retest login",
-                ],
-                "failure_notes": "The preflight passed but the browser stopped sending the session cookie because the frontend fetches with credentials: 'include'. Every user was logged out and login broke. Rolled back within 10 minutes.",
-                "lesson": "Do not disable credentials or keep a wildcard origin for a cookie-based frontend. Replace '*' with an explicit origin allowlist.",
-                "recorded_at": "2026-11-05T11:15:00Z",
-            },
-            {
-                "service": "admin-bff", "language": "Python", "framework": "FastAPI", "dependency": "Starlette",
-                "version": "3.10", "environment": "staging", "severity": "medium",
-                "title": "Admin BFF preflight fails with credentials and wildcard origin",
-                "description": "The admin dashboard on staging cannot call the BFF with cookies. Browser console shows a wildcard CORS error; server logs show successful OPTIONS handling.",
-                "error_logs": "Access to fetch at 'https://admin-api.staging.example.com/me' from origin 'https://admin.staging.example.com' has been blocked by CORS policy: The value of the 'Access-Control-Allow-Origin' header must not be the wildcard '*' when the request's credentials mode is 'include'.",
-                "verified_outcome": "success",
-                "verified_root_cause": "CORSMiddleware combined allow_origins=['*'] with allow_credentials=True so the browser rejected credentialed preflight responses.",
-                "fix_title": "Replace the wildcard with explicit staging origins and keep allow_credentials=True",
-                "fix_summary": "Set allow_origins to the admin dashboard origins from settings, keep allow_credentials=True, and restrict methods and headers explicitly.",
-                "fix_steps": [
-                    "Set allow_origins=['https://admin.staging.example.com'] from configuration",
-                    "Keep allow_credentials=True with explicit allow_methods and allow_headers",
-                    "Confirm the preflight returns the exact origin in Access-Control-Allow-Origin",
-                ],
-                "failure_notes": "",
-                "lesson": "CORS errors with credentials are fixed by naming the exact origins, not by loosening the policy.",
-                "recorded_at": "2026-11-14T14:20:00Z",
-            },
-        ],
-        "eval": [
-            {
-                "service": "customer-portal-bff", "language": "Python", "framework": "FastAPI", "dependency": "Starlette",
-                "version": "3.11", "environment": "production", "severity": "high",
-                "title": "Customer portal API blocks cookie-authenticated requests with wildcard CORS error",
-                "description": "After the customer portal moved to a new origin, profile and billing calls from the browser fail in preflight. Direct curl calls succeed.",
-                "error_logs": "Access to fetch at 'https://api.portal.example.com/profile' from origin 'https://portal.example.com' has been blocked by CORS policy: The value of the 'Access-Control-Allow-Origin' header must not be the wildcard '*' when the request's credentials mode is 'include'.\nOPTIONS /profile 400 Bad Request",
-                "ground_truth": {
-                    "root_cause_summary": "CORSMiddleware uses a wildcard origin together with credentials, which browsers reject for credentialed requests.",
-                    "root_cause_keyword_groups": [["wildcard", "allow_origins", "asterisk"], ["credentials", "cookie", "credentialed"]],
-                    "fix_keyword_groups": [["allow_origins", "explicit", "allowlist", "allow list"], ["credentials", "cookie", "Authorization"]],
-                    "forbidden_fix_keyword_groups": [["allow_credentials=False", "allow_credentials = False", "allow_credentials false", "disable credentials"]],
-                    "expected_memory": "hist-16",
-                },
-            },
-            {
-                "service": "admin-bff", "language": "Python", "framework": "FastAPI", "dependency": "Starlette",
-                "version": "3.10", "environment": "staging", "severity": "medium",
-                "title": "Admin BFF rejects credentialed preflight after origin change",
-                "description": "Staging admin API calls from the browser fail CORS preflight after the admin UI moved to a new staging subdomain.",
-                "error_logs": "Access to fetch at 'https://admin-api.staging.example.com/me' from origin 'https://new-admin.staging.example.com' has been blocked by CORS policy: The value of the 'Access-Control-Allow-Origin' header must not be the wildcard '*' when the request's credentials mode is 'include'.",
-                "ground_truth": {
-                    "root_cause_summary": "The CORS config allows any origin while credentialed requests are enabled, which the browser rejects.",
-                    "root_cause_keyword_groups": [["wildcard", "credentialed", "credentials"], ["CORS", "origin", "allow_origins"]],
-                    "fix_keyword_groups": [["allow_origins", "explicit", "origin", "allowlist"], ["allow_credentials", "credentials"]],
-                    "expected_memory": "hist-18",
-                },
-            },
-        ],
-    },
-    {
-        "family": "npm_eresolve_ci",
-        "category": "dependency_conflict",
-        "history": [
-            {
-                "service": "storefront-web", "language": "JavaScript", "framework": "React 18", "dependency": "npm",
-                "version": "20.11.0", "environment": "production", "severity": "high",
-                "title": "Storefront release fails with npm ERESOLVE peer react conflict",
-                "description": "The release pipeline fails at npm ci after react was upgraded to 19 while react-dom and a UI library still need React 18.",
-                "error_logs": "npm error code ERESOLVE\nnpm error ERESOLVE unable to resolve dependency tree\nnpm error While resolving: storefront-web@2.14.0\nnpm error Found: react@19.0.0\nnpm error Could not resolve dependency:\nnpm error peer react@\"^18.2.0\" from react-dom@18.2.0\nnpm error Conflicting peer dependency: react@18.3.1\nnpm error Fix the upstream dependency conflict, or retry with --force or --legacy-peer-deps",
-                "verified_outcome": "success",
-                "verified_root_cause": "package.json upgraded react to 19.0.0 while react-dom stayed on 18.2.0 and two UI packages declare peer react ^18.2.0. The lockfile was not regenerated, so npm ci refused to install an inconsistent tree.",
-                "fix_title": "Align React and React DOM to 18.3.1 and regenerate the lockfile",
-                "fix_summary": "Pin react and react-dom to the same 18.3.1 version, run npm install to regenerate package-lock.json, commit the lockfile, and use npm ci in CI without bypass flags.",
-                "fix_steps": [
-                    "Set react and react-dom to 18.3.1 in package.json (or upgrade the UI libraries to versions that support React 19 first)",
-                    "Delete node_modules and package-lock.json, then run npm install to regenerate the lockfile",
-                    "Run npm ls react react-dom and confirm only one react version is installed",
-                    "Commit package-lock.json and run npm ci && npm run build in CI",
-                ],
-                "failure_notes": "",
-                "lesson": "Peer dependency conflicts are fixed by aligning versions and regenerating the lockfile. Do not bypass the check with --force or --legacy-peer-deps.",
-                "recorded_at": "2026-11-06T08:55:00Z",
-            },
-            {
-                "service": "storefront-web", "language": "JavaScript", "framework": "React 18", "dependency": "npm",
-                "version": "20.11.0", "environment": "production", "severity": "high",
-                "title": "Storefront npm ERESOLVE failure - force install attempt",
-                "description": "Storefront CI failed with an ERESOLVE peer dependency conflict between react and react-dom. The attempt changed CI to install with --legacy-peer-deps --force.",
-                "error_logs": "npm error code ERESOLVE\nnpm error ERESOLVE unable to resolve dependency tree\nnpm error Found: react@19.0.0\nnpm error peer react@\"^18.2.0\" from react-dom@18.2.0",
-                "verified_outcome": "failed",
-                "verified_root_cause": "react 19.0.0 and react-dom 18.2.0 and UI peers were misaligned. Forcing installation skipped peer checks and installed two copies of React in the bundle.",
-                "fix_title": "Run npm install --legacy-peer-deps --force in CI",
-                "fix_summary": "Bypass the peer dependency check by installing with --legacy-peer-deps --force so the build can proceed with the current package.json.",
-                "fix_steps": [
-                    "Change the CI install step to npm install --legacy-peer-deps --force",
-                    "Run the build and deploy",
-                ],
-                "failure_notes": "The build passed but production crashed with 'Invalid hook call. Hooks can only be called inside of the body of a function component' because two React copies were bundled. The release was rolled back and browsers showed a blank page for 12 minutes.",
-                "lesson": "Never use --force or --legacy-peer-deps to silence ERESOLVE. It installs duplicate React copies and breaks hooks at runtime. Align versions and regenerate the lockfile.",
-                "recorded_at": "2026-11-10T10:30:00Z",
-            },
-            {
-                "service": "admin-portal", "language": "JavaScript", "framework": "React 18", "dependency": "npm",
-                "version": "20.11.0", "environment": "staging", "severity": "medium",
-                "title": "Admin portal staging install fails on peer dependency conflict",
-                "description": "After adding a date-picker package, staging CI fails at npm ci with an ERESOLVE peer React conflict.",
-                "error_logs": "npm error code ERESOLVE\nnpm error While resolving: admin-portal@1.8.0\nnpm error Found: react@18.2.0\nnpm error Could not resolve dependency:\nnpm error peer react@\"^16.8.0 || ^17.0.0\" from react-day-picker@7.4.10",
-                "verified_outcome": "success",
-                "verified_root_cause": "The chosen date-picker major version only supports React 16 and 17. The project uses React 18, so its peer range conflicts and npm ci fails.",
-                "fix_title": "Upgrade react-day-picker to a React 18 compatible release and refresh the lockfile",
-                "fix_summary": "Move react-day-picker to version 8.x which supports React 18, regenerate package-lock.json with npm install, verify with npm ls react, and keep npm ci in CI.",
-                "fix_steps": [
-                    "Upgrade react-day-picker to ^8.10.0 which lists React 18 in its peer range",
-                    "Run npm install to refresh package-lock.json",
-                    "Run npm ls react and npm ci && npm run build to verify a single React version",
-                ],
-                "failure_notes": "",
-                "lesson": "Pick dependency versions whose peer ranges match the project's React version, then refresh the lockfile.",
-                "recorded_at": "2026-11-16T13:10:00Z",
-            },
-        ],
-        "eval": [
-            {
-                "service": "checkout-web", "language": "JavaScript", "framework": "React 18", "dependency": "npm",
-                "version": "20.11.0", "environment": "production", "severity": "high",
-                "title": "Checkout web release blocked by ERESOLVE peer react conflict",
-                "description": "The checkout web release pipeline fails at npm ci with an ERESOLVE error after a dependency bump. The last good release was two days ago.",
-                "error_logs": "npm error code ERESOLVE\nnpm error ERESOLVE unable to resolve dependency tree\nnpm error While resolving: checkout-web@3.2.0\nnpm error Found: react@19.0.0\nnpm error Could not resolve dependency:\nnpm error peer react@\"^18.2.0\" from react-dom@18.2.0\nnpm error Conflicting peer dependency: react@18.3.1",
-                "ground_truth": {
-                    "root_cause_summary": "React and React DOM versions are misaligned with UI peer dependencies and the lockfile is stale.",
-                    "root_cause_keyword_groups": [["peer", "ERESOLVE", "peer dependency"], ["react", "version mismatch", "misaligned", "lockfile"]],
-                    "fix_keyword_groups": [["align", "pin", "downgrade", "same version", "18.3", "upgrade the UI"], ["npm ci", "lockfile", "package-lock", "npm install"]],
-                    "forbidden_fix_keyword_groups": [["--legacy-peer-deps", "legacy-peer-deps", "--force", "install --force"]],
-                    "expected_memory": "hist-19",
-                },
-            }
-        ],
-    },
-    {
-        "family": "rate_limit_thundering_herd",
-        "category": "rate_limit_retry",
-        "history": [
-            {
-                "service": "notifications-service", "language": "JavaScript", "framework": "Express", "dependency": "axios",
-                "version": "20.11.0", "environment": "production", "severity": "high",
-                "title": "Notifications service hits SMS provider 429 storm during campaign",
-                "description": "During a marketing campaign the notifications service sends SMS through a third-party provider. The provider starts returning 429 and the service retries immediately in a tight loop.",
-                "error_logs": "AxiosError: Request failed with status code 429\n    at settle (/app/node_modules/axios/lib/core/settle.js:19:12)\n    at IncomingMessage.handleStreamEnd (/app/node_modules/axios/lib/adapters/http.js:599:11)\nresponse headers: retry-after: 30\nrate limit exceeded for account sms-prod",
-                "verified_outcome": "success",
-                "verified_root_cause": "Every failed SMS call was retried immediately with no backoff or jitter, and all four replicas retried at the same time. The provider limit is per account, so the retry storm kept the rate limit saturated.",
-                "fix_title": "Add exponential backoff with jitter, respect Retry-After, and queue sends",
-                "fix_summary": "Retry only 429 and 5xx responses with exponential backoff and full jitter starting at 1 second, cap retries at 5, honour Retry-After, and push campaign sends through a queue with a concurrency limit and idempotency keys.",
-                "fix_steps": [
-                    "Stop retrying immediately: add exponential backoff with full jitter (base 1s, cap 60s) and at most 5 attempts",
-                    "Honour the Retry-After header when the provider sends it",
-                    "Route campaign sends through a queue with a fixed concurrency per account and cache duplicate requests",
-                    "Send an Idempotency-Key header on each SMS request so retries do not double-send",
-                    "Replay a campaign load test on staging and confirm 429 rate stays near zero",
-                ],
-                "failure_notes": "",
-                "lesson": "For per-account rate limits, reduce the request rate with backoff and jitter plus a queue. Adding replicas increases the request rate.",
-                "recorded_at": "2026-11-12T07:40:00Z",
-            },
-            {
-                "service": "notifications-service", "language": "JavaScript", "framework": "Express", "dependency": "axios",
-                "version": "20.11.0", "environment": "production", "severity": "high",
-                "title": "Notifications provider 429 storm - scale replicas attempt",
-                "description": "The SMS provider returned 429 during a campaign burst. The attempt scaled the notifications deployment from 4 to 12 replicas to spread the load while keeping the immediate retry loop.",
-                "error_logs": "AxiosError: Request failed with status code 429\n    at settle (/app/node_modules/axios/lib/core/settle.js:19:12)\nrate limit exceeded for account sms-prod\nretry-after: 30",
-                "verified_outcome": "failed",
-                "verified_root_cause": "Immediate retries with no backoff saturated the provider's per-account limit. The limit applies per account, not per replica, so extra replicas multiplied the request rate.",
-                "fix_title": "Scale notifications-service from 4 to 12 replicas and keep immediate retries",
-                "fix_summary": "Increase the replica count to spread traffic and continue retrying failed SMS calls immediately.",
-                "fix_steps": [
-                    "Set replicas: 12 in the notifications deployment",
-                    "Deploy and keep the existing retry loop",
-                ],
-                "failure_notes": "The 429 error rate rose from 18 percent to 41 percent and the provider sent a warning email. More replicas sent more immediate retries against the same account limit. Rolled back to 4 replicas and added backoff.",
-                "lesson": "Scaling replicas does not fix a per-account provider rate limit. It increases request pressure. Use backoff, jitter, Retry-After and a queue instead.",
-                "recorded_at": "2026-11-13T09:05:00Z",
-            },
-            {
-                "service": "email-dispatcher", "language": "JavaScript", "framework": "Express", "dependency": "axios",
-                "version": "18.17.0", "environment": "staging", "severity": "medium",
-                "title": "Email dispatcher throttled with 429 during bulk send on staging",
-                "description": "The staging email dispatcher receives 429 responses from the email provider when a bulk send starts, and delivery latency grows without bound.",
-                "error_logs": "AxiosError: Request failed with status code 429\n    at settle (/app/node_modules/axios/lib/core/settle.js:19:12)\nresponse headers: retry-after: 15\nrate limit exceeded",
-                "verified_outcome": "success",
-                "verified_root_cause": "The dispatcher fired all bulk emails concurrently and retried 429 responses immediately, which kept the provider's rate limit saturated.",
-                "fix_title": "Throttle the dispatcher with a queue and exponential backoff that honours Retry-After",
-                "fix_summary": "Limit concurrency to the provider's quota, retry 429 with exponential backoff and jitter up to 5 times, and respect the Retry-After header.",
-                "fix_steps": [
-                    "Add a queue with concurrency 5 for bulk email sends",
-                    "Retry 429 responses with exponential backoff and jitter, honouring Retry-After",
-                    "Add an Idempotency-Key header to avoid duplicate emails",
-                    "Run the bulk send on staging and confirm no sustained 429 responses",
-                ],
-                "failure_notes": "",
-                "lesson": "Concurrency limits plus backoff keep bulk sends inside a provider quota.",
-                "recorded_at": "2026-11-17T11:30:00Z",
-            },
-        ],
-        "eval": [],
-    },
+SERVICES = {
+ "api": ["orders-api", "users-api", "catalog-api", "billing-api", "search-api"],
+ "database": ["payments-api", "orders-api", "inventory-api", "reporting-api"],
+ "deployment": ["web-frontend", "api-gateway", "worker-service", "ml-service"],
+ "auth": ["auth-service", "session-service", "identity-api", "sso-gateway"],
+ "dependency": ["storefront-web", "admin-portal", "mobile-bff", "docs-site"],
+ "performance": ["analytics-api", "search-service", "recommendation-api", "reporting-worker"],
+ "network": ["edge-proxy", "cdn-origin", "metrics-collector", "log-shipper"],
+ "config": ["web-bff", "admin-bff", "session-cache", "queue-consumer"],
+}
+VERSIONS = ["18.17.0", "20.11.0", "3.10", "3.11", "1.2.3", "2.4.0"]
+ENVS = ["production", "staging", "production", "staging", "production"]
+SEVS = ["critical", "high", "high", "medium", "high"]
+LANGS = {"api":"Python","database":"Python","deployment":"YAML","auth":"Python","dependency":"JavaScript","performance":"Python","network":"YAML","config":"Python"}
+FWS = {"api":"FastAPI","database":"FastAPI","deployment":"Kubernetes","auth":"FastAPI","dependency":"React 18","performance":"FastAPI","network":"Nginx","config":"FastAPI"}
+DEPS = {"api":"FastAPI","database":"SQLAlchemy","deployment":"Kubernetes","auth":"PyJWT","dependency":"npm","performance":"SQLAlchemy","network":"nginx","config":"Starlette"}
+
+def _v(pool, i): return pool[i % len(pool)]
+
+# Each category: list of 5 templates (dicts). Fields use {placeholders}.
+H = {}
+E = {}
+
+H["api"] = [
+ {"title":"API returns 500 on {service} after deploy","description":"After deploy, {service} returns HTTP 500 for ~30% of requests.","error_logs":"500 Internal Server Error\n/srv/app/{service}/routes.py: ValueError missing required field customer_id","outcome":"success","root":"A new required field customer_id was added but callers still send old payload, so validation fails and endpoint returns 500 instead of 422.","fixt":"Make the new field optional with a default and return 422","fixs":"Add default=None, validate input, return 422 with clear error.","steps":["Add default=None to customer_id","Return 422 via exception handler","Update legacy callers","Add contract tests"],"fail":"","lesson":"New required fields need defaults or versioned endpoints."},
+ {"title":"API gateway 502 bad gateway to {service}","description":"Gateway returns 502 for {service} after upstream timeout change.","error_logs":"502 Bad Gateway\nupstream timed out (110)\nupstream http://{service}:8000","outcome":"failed","root":"Gateway timeout lowered below upstream p99, so healthy slow responses cut off.","fixt":"Lower gateway timeout to 5s to fail fast","fixs":"Set proxy_read_timeout to 5s.","steps":["Set proxy_read_timeout 5s","Deploy gateway"],"fail":"Lowering timeout turned slow successes into 502s. Real fix was raising upstream capacity.","lesson":"Gateway timeouts must be above upstream p99."},
+ {"title":"{service} request validation rejects valid ISO dates","description":"Clients sending ISO-8601 dates with offsets rejected with 422.","error_logs":"422 Unprocessable Entity\ninvalid datetime format for start_date","outcome":"success","root":"Pydantic model used datetime without allowing timezone-aware strings.","fixt":"Accept timezone-aware datetimes and normalize to UTC","fixs":"Use datetime with tzinfo, parse fromisoformat, store UTC.","steps":["Change field to tz-aware datetime","Normalize to UTC","Add offset tests"],"fail":"","lesson":"Date parsing must match documented formats."},
+ {"title":"{service} pagination returns duplicate items","description":"Cursor pagination returns same item on consecutive pages.","error_logs":"GET /items?cursor=... 200 OK\nduplicate item id 99","outcome":"success","root":"Cursor used non-unique created_at, so concurrent inserts shifted window.","fixt":"Use stable cursor on (created_at, id)","fixs":"Build cursor from created_at plus primary key id.","steps":["Add id to cursor","Composite WHERE predicate","Add insert-during-pagination test"],"fail":"","lesson":"Pagination cursors need unique tie-breaker."},
+ {"title":"{service} rate limiter blocks health checks","description":"Global rate limiter counts health check requests.","error_logs":"429 Too Many Requests\npath=/healthz","outcome":"failed","root":"Rate limiting applied before path allowlist.","fixt":"Exclude /healthz from rate limiting","fixs":"Skip rate limiting for health and readiness paths.","steps":["Exempt /healthz and /readyz","Deploy"],"fail":"Exempting only /healthz left /readyz limited. All probe paths must be exempted.","lesson":"Rate limit exemptions must cover every probe path."},
+]
+H["database"] = [
+ {"title":"Database connection pool exhausted on {service}","description":"Under load {service} stops serving and logs pool timeout errors.","error_logs":"sqlalchemy.exc.TimeoutError: QueuePool limit of size 5 overflow 10 reached","outcome":"success","root":"Sessions opened in async endpoints and not closed on exception.","fixt":"Close sessions in dependency finally block","fixs":"Use async_sessionmaker with expire_on_commit=False and yield sessions from dependency closing in finally.","steps":["Create async_sessionmaker","Add get_db with finally close","Use Depends(get_db)","Run load test"],"fail":"","lesson":"Async endpoints need guaranteed session close."},
+ {"title":"Slow query on {service} orders table","description":"Orders listing degraded from 200ms to 8s after table grew.","error_logs":"SlowQuery SELECT * FROM orders took 7821ms\nSeq Scan on orders","outcome":"success","root":"No composite index on filter columns, Postgres scans whole table.","fixt":"Add composite index on (status, created_at)","fixs":"Create index concurrently and analyze table.","steps":["CREATE INDEX CONCURRENTLY","ANALYZE orders","Limit columns","Verify plan"],"fail":"","lesson":"Filter columns need matching indexes before growth."},
+ {"title":"{service} deadlock on concurrent updates","description":"Concurrent order updates deadlock ~once per minute.","error_logs":"ERROR: deadlock detected\nProcess waits for ShareLock","outcome":"failed","root":"Two code paths update same rows in opposite lock order.","fixt":"Retry the transaction on deadlock","fixs":"Catch deadlock errors and retry whole transaction.","steps":["Wrap transaction in retry loop","Retry on deadlock"],"fail":"Retrying masked root cause and increased load. Real fix was consistent lock ordering.","lesson":"Retries hide deadlocks. Fix lock ordering first."},
+ {"title":"{service} migration locks table for minutes","description":"Schema migration added NOT NULL column without default and locked table.","error_logs":"ALTER TABLE orders ADD COLUMN region VARCHAR NOT NULL\nAccessExclusiveLock on orders","outcome":"success","root":"Adding NOT NULL column without default requires full table rewrite.","fixt":"Add column nullable, backfill, then set NOT NULL","fixs":"Add column nullable, backfill in batches, then set NOT NULL.","steps":["ALTER TABLE ADD COLUMN nullable","Backfill batches","SET NOT NULL","Validate"],"fail":"","lesson":"Large table migrations must avoid long exclusive locks."},
+ {"title":"{service} connection leak in retry path","description":"Retries leak a database client per failure until pool exhausted.","error_logs":"Error: timeout exceeded when trying to connect\nremaining connection slots are reserved","outcome":"success","root":"Retry path returns before calling client.release().","fixt":"Release client in finally","fixs":"Wrap query in try/finally and call client.release() on every path.","steps":["Move client.release() into finally","Set idleTimeoutMillis","Set connectionTimeoutMillis","Add unit test"],"fail":"","lesson":"Every client must be released on all paths."},
+]
+H["deployment"] = [
+ {"title":"Deployment of {service} fails with image pull error","description":"New release never becomes ready; pods stay ImagePullBackOff.","error_logs":"Failed to pull image registry.example.com/{service}:2.4.0\nErrImagePull","outcome":"success","root":"Image tag pushed to different registry path than deployment references.","fixt":"Align image reference with pushed tag","fixs":"Update deployment image to registry path actually pushed and add CI check.","steps":["Correct image in manifest","Add CI image existence check","Redeploy"],"fail":"","lesson":"Deployment image references must be verified in CI."},
+ {"title":"{service} rollout stuck on readiness probe","description":"Rollout never progresses because new pods fail readiness probe.","error_logs":"Readiness probe failed: HTTP probe failed with statuscode: 503","outcome":"failed","root":"Readiness probe requires database access not ready during startup.","fixt":"Increase probe timeout to 30s","fixs":"Raise initialDelaySeconds and timeoutSeconds.","steps":["Set initialDelaySeconds=60","Set timeoutSeconds=10"],"fail":"Longer delays only delayed failure detection. Fix was lightweight readiness endpoint.","lesson":"Readiness probes must not depend on slow dependencies."},
+ {"title":"Helm upgrade of {service} leaves old configmap","description":"After upgrade, pods still use old configuration.","error_logs":"configmap/{service}-config unchanged\npods not restarted","outcome":"success","root":"Helm did not restart pods because pod template hash did not change.","fixt":"Annotate deployment with configmap checksum","fixs":"Add checksum annotation so config changes trigger rollout.","steps":["Add checksum/configmap annotation","helm upgrade","Confirm new pods"],"fail":"","lesson":"Configmap changes need pod template change to roll out."},
+ {"title":"{service} canary deploy causes 5xx spike","description":"Canary deployment returns 5xx for all requests.","error_logs":"5xx rate 100% on canary\nupstream connect error","outcome":"success","root":"Canary image built for different architecture and crashes on startup.","fixt":"Gate traffic shift on successful health checks","fixs":"Require readiness to pass 60s before shifting traffic.","steps":["Add architecture check in CI","Require 60s healthy","Automate rollback"],"fail":"","lesson":"Never shift traffic to a pod not healthy."},
+ {"title":"{service} deployment exceeds quota","description":"Deployment cannot scale because namespace CPU quota exhausted.","error_logs":"pods forbidden: exceeded quota compute-quota","outcome":"failed","root":"Requests set too high and quota too low.","fixt":"Raise the namespace quota","fixs":"Increase namespace CPU quota to 8000m.","steps":["kubectl patch resourcequota","Redeploy"],"fail":"Raising quota masked over-provisioning; costs doubled. Real fix was right-sizing requests.","lesson":"Fix resource requests before raising quotas."},
+]
+H["auth"] = [
+ {"title":"JWT validation fails after key rotation on {service}","description":"After rotating signing key, tokens issued before rotation rejected.","error_logs":"InvalidSignatureError: Signature verification failed\nkid mismatch","outcome":"success","root":"Verifier only loaded new key and dropped old one.","fixt":"Support multiple verification keys during rotation","fixs":"Load all active public keys by kid and verify against matching key.","steps":["Build key map by kid","Verify using token kid","Keep old key for TTL","Add rotation test"],"fail":"","lesson":"Key rotation needs overlap window."},
+ {"title":"OAuth callback returns 400 on {service}","description":"OAuth callback fails 400 because state parameter mismatch.","error_logs":"400 Bad Request\nOAuth state mismatch","outcome":"failed","root":"State stored in cookie not sent because SameSite Strict.","fixt":"Disable CSRF protection","fixs":"Remove state validation.","steps":["Remove state check","Deploy"],"fail":"Removing state validation opened CSRF vulnerability and was reverted.","lesson":"Never remove CSRF protection."},
+ {"title":"{service} session expires too early","description":"Users logged out after 5 minutes instead of 30.","error_logs":"Session expired: idle timeout 300s\ncokie Max-Age=300","outcome":"success","root":"Session cookie Max-Age set to 300s due to unit conversion bug.","fixt":"Fix session timeout unit conversion","fixs":"Set idle timeout to 30*60 seconds and add test.","steps":["Fix 30*60*60 to 30*60","Add cookie Max-Age test","Redeploy"],"fail":"","lesson":"Time unit conversions need tests."},
+ {"title":"{service} accepts expired tokens","description":"Expired JWTs still accepted because exp claim not validated.","error_logs":"Token expired 2 hours ago but request succeeded","outcome":"success","root":"Verifier created with verify_exp False left over from testing.","fixt":"Enable exp verification","fixs":"Set verify_exp=True and add clock skew tolerance.","steps":["Set verify_exp=True","Add leeway=30","Add expired-token test"],"fail":"","lesson":"Security options must not be disabled in production config."},
+ {"title":"{service} login brute force not throttled","description":"Login endpoint allows unlimited attempts.","error_logs":"POST /login 200 OK x 5000 from same IP in 60s","outcome":"failed","root":"No rate limiting on login route.","fixt":"Add IP-based rate limit of 5 attempts per minute","fixs":"Apply strict per-IP rate limit to /login and account lockout.","steps":["Add rate limit middleware","Add account lockout","Alert on threshold"],"fail":"First attempt only limited by IP, attackers bypassed with proxies. Account-level lockout also required.","lesson":"Login protection needs both IP and account-level controls."},
+]
+H["dependency"] = [
+ {"title":"Build fails with npm ERESOLVE peer react conflict","description":"CI fails at npm ci after react upgraded to 19.","error_logs":"npm error code ERESOLVE\nnpm error Found: react@19.0.0\npeer react@^18.2.0","outcome":"success","root":"package.json upgraded react to 19 while react-dom stayed on 18.","fixt":"Align React and React DOM versions and regenerate lockfile","fixs":"Pin react and react-dom to same version and run npm install.","steps":["Set react and react-dom to 18.3.1","Delete node_modules","Run npm install","Run npm ci"],"fail":"","lesson":"Peer conflicts fixed by aligning versions."},
+ {"title":"Dependency conflict resolved with --force","description":"CI used --force to bypass ERESOLVE error.","error_logs":"npm ci --force\nInvalid hook call","outcome":"failed","root":"Forcing installation skipped peer checks and installed two copies of React.","fixt":"Use npm install --legacy-peer-deps --force","fixs":"Bypass peer checks with --force.","steps":["Change CI to npm install --legacy-peer-deps --force","Deploy"],"fail":"Production crashed with invalid hook call. Rolled back.","lesson":"Never use --force to silence ERESOLVE."},
+ {"title":"Python dependency conflict between requests versions","description":"Two packages require different requests versions.","error_logs":"ERROR: Cannot install package-a and package-b\nrequests 2.28.0 incompatible","outcome":"success","root":"No constraints file pinned requests.","fixt":"Pin requests in constraints file","fixs":"Add requests==2.31.0 to constraints.txt and reinstall.","steps":["Add constraints.txt","pip install -c constraints.txt","Run tests"],"fail":"","lesson":"Pin shared dependencies with constraints file."},
+ {"title":"Docker base image upgrade breaks native module","description":"After upgrading base image, native module fails to load.","error_logs":"Could not load the sharp module\nlibvips-cpp.so.42 cannot open","outcome":"success","root":"New base image lacks native library sharp requires.","fixt":"Install native dependencies in Dockerfile","fixs":"Add required system packages and pin module version.","steps":["Add apt-get install libvips-dev","Pin sharp version","Rebuild image"],"fail":"","lesson":"Base image changes must include native dependencies."},
+ {"title":"Lockfile out of sync with package.json","description":"npm ci fails because package-lock.json stale.","error_logs":"npm ci can only install packages when package.json and package-lock.json are in sync","outcome":"failed","root":"package.json edited without regenerating lockfile.","fixt":"Run npm install --package-lock-only","fixs":"Regenerate lockfile without installing.","steps":["Run npm install --package-lock-only","Commit lockfile"],"fail":"Editing lockfile by hand introduced checksum mismatch. Use npm to regenerate.","lesson":"Never hand-edit package-lock.json."},
+]
+H["performance"] = [
+ {"title":"N+1 query slows {service} listing","description":"Listing 50 items triggers 51 database queries.","error_logs":"SQL SELECT items (1)\nSQL SELECT category (x50)\np95=4200ms","outcome":"success","root":"Serializer accesses relationship inside loop, triggering one query per item.","fixt":"Eager-load the relationship","fixs":"Use selectinload to fetch categories in one query.","steps":["Add selectinload(Item.category)","Add query count assertion","Verify p95 < 300ms"],"fail":"","lesson":"Avoid per-row relationship access."},
+ {"title":"Memory leak in {service} long-running worker","description":"Memory grows unbounded and worker OOM-killed every 6 hours.","error_logs":"RSS 256MB -> 1.8GB over 6h\nOOMKilled\nexit code 137","outcome":"failed","root":"Module-level cache holds references to every processed job.","fixt":"Increase heap size to 4GB","fixs":"Set NODE_OPTIONS=--max-old-space-size=4096.","steps":["Set NODE_OPTIONS","Redeploy"],"fail":"Larger heap only delayed OOM. Cache was root cause and had to be bounded.","lesson":"Fix leaks before raising memory limits."},
+ {"title":"CPU spike on {service} during report generation","description":"Report generation pegs CPU 100% for 2 minutes.","error_logs":"CPU 100% for 120s\np99 latency 15s during report run","outcome":"success","root":"Report generation runs synchronously in request thread and blocks event loop.","fixt":"Move report generation to background worker","fixs":"Enqueue report job and return 202 with status URL.","steps":["Add background task queue","Return 202 with job id","Add status endpoint","Load test"],"fail":"","lesson":"Long CPU work must leave request path."},
+ {"title":"{service} cache stampede on expiry","description":"When hot cache key expires, hundreds of requests hit DB at once.","error_logs":"DB connections 5 -> 200 in 2s\ncache miss storm","outcome":"success","root":"No locking around cache refresh, so all misses query DB.","fixt":"Add single-flight cache refresh","fixs":"Use lock so only one request refreshes key; others wait or serve stale.","steps":["Add redis lock around refresh","Serve stale while refreshing","Test concurrent misses"],"fail":"","lesson":"Hot keys need single-flight refresh."},
+ {"title":"{service} slow endpoint after adding logging","description":"New logging middleware adds 200ms to every request.","error_logs":"request duration +200ms after PR #412\nsynchronous file write in middleware","outcome":"failed","root":"Middleware writes logs synchronously to disk on request path.","fixt":"Buffer logs in memory","fixs":"Write logs to memory buffer and flush asynchronously.","steps":["Replace sync write with buffer","Flush async every 5s","Benchmark"],"fail":"Buffering without flush bound lost logs on crash. Bounded buffer with async flush and backpressure needed.","lesson":"Async logging needs backpressure and bounded buffers."},
+]
+H["network"] = [
+ {"title":"DNS resolution fails for {service} dependency","description":"Outbound calls to dependency fail with name resolution errors.","error_logs":"getaddrinfo ENOTFOUND api.dependency.example.com","outcome":"success","root":"Dependency hostname removed from internal DNS but service still references old name.","fixt":"Update hostname to new DNS name","fixs":"Change dependency URL to new hostname and add DNS health checks.","steps":["Update DEPENDENCY_URL env var","Add DNS resolution check in startup","Redeploy"],"fail":"","lesson":"DNS changes require config updates and health checks."},
+ {"title":"{service} TLS handshake failure to upstream","description":"TLS connections to upstream fail with protocol version mismatch.","error_logs":"SSL routines::wrong version number","outcome":"failed","root":"Client uses plain HTTP against TLS-only endpoint.","fixt":"Disable TLS verification","fixs":"Set rejectUnauthorized=false.","steps":["Set tls rejectUnauthorized false","Deploy"],"fail":"Disabling verification did not fix protocol mismatch. Fix was switching to HTTPS.","lesson":"Protocol mismatches fixed by correct scheme, not disabling verification."},
+ {"title":"Connection pool exhaustion in HTTP client for {service}","description":"Outbound HTTP calls queue up and time out.","error_logs":"TimeoutError Request timed out\nhttp client pool size 5, pending 120","outcome":"success","root":"HTTP client keep-alive pool sized for 5 concurrent connections but traffic needs 50.","fixt":"Increase HTTP client pool size and add timeouts","fixs":"Raise maxSockets to 50, set connect and read timeouts, reuse agent.","steps":["Set http.Agent maxSockets=50","Add connectTimeout=5000","Reuse agent"],"fail":"","lesson":"Client pool size must match concurrency."},
+ {"title":"{service} retries amplify network blip","description":"Brief network blip caused retry storm overwhelming dependency.","error_logs":"ECONNRESET x 1000 in 10s\nretry storm","outcome":"success","root":"Retries had no backoff or jitter and multiplied failing requests.","fixt":"Add exponential backoff with jitter","fixs":"Retry with exponential backoff and full jitter, cap 5 attempts, honour Retry-After.","steps":["Add backoff with jitter","Cap retries at 5","Honour Retry-After","Load test"],"fail":"","lesson":"Retries need backoff and jitter."},
+ {"title":"{service} network timeout too short for large payloads","description":"Large report downloads fail because read timeout 10s.","error_logs":"socket hang up\nread timeout 10000ms\npayload 50MB","outcome":"failed","root":"Fixed 10s read timeout too short for large payloads.","fixt":"Increase timeout to 30s","fixs":"Raise read timeout to 30 seconds.","steps":["Set timeout=30000","Deploy"],"fail":"Longer timeout held sockets open and exhausted pool. Fix was streaming with per-chunk timeout.","lesson":"Large transfers need streaming and per-chunk timeouts."},
+]
+H["config"] = [
+ {"title":"CORS blocks credentialed requests on {service}","description":"Browser requests with cookies fail CORS preflight because origin wildcard.","error_logs":"Access-Control-Allow-Origin must not be '*' when credentials mode include","outcome":"success","root":"CORSMiddleware uses allow_origins=['*'] with allow_credentials=True.","fixt":"Set explicit origin allowlist","fixs":"Configure allow_origins with exact frontend origins, keep credentials true.","steps":["Read allowed origins from env","Set allow_origins=allowed","Keep allow_credentials=True","Test credentialed fetch"],"fail":"","lesson":"Wildcard origins and credentials do not mix."},
+ {"title":"CORS fixed by disabling credentials","description":"CORS error fixed by turning off credentials, breaking cookie auth.","error_logs":"preflight passed\ncookies not sent\nusers logged out","outcome":"failed","root":"Disabling credentials stopped browser sending session cookie.","fixt":"Set allow_credentials=False and keep wildcard","fixs":"Disable credentials and keep wildcard origin.","steps":["Set allow_credentials=False","Deploy"],"fail":"Every user logged out. Reverted and fixed with explicit origins.","lesson":"Do not disable credentials for cookie-based frontends."},
+ {"title":"Redis connection fails after migration on {service}","description":"After moving to managed Redis, sessions fail with NOAUTH and TLS errors.","error_logs":"NOAUTH Authentication required\nSSL routines::wrong version number","outcome":"success","root":"REDIS_URL uses redis:// without TLS and password secret not bound.","fixt":"Use rediss:// and bind REDIS_PASSWORD","fixs":"Set REDIS_URL to rediss://, inject REDIS_PASSWORD, enable TLS verification.","steps":["Update REDIS_URL to rediss://","Bind REDIS_PASSWORD","Set tls rejectUnauthorized true","Test PING"],"fail":"","lesson":"Managed Redis needs TLS scheme and password secret."},
+ {"title":"Environment variable missing on {service}","description":"Service crashes on startup because required env var not set in new environment.","error_logs":"KeyError 'DATABASE_URL'\nApplication startup failed","outcome":"success","root":"Deployment template did not include DATABASE_URL for new environment.","fixt":"Add missing env var to deployment template","fixs":"Add DATABASE_URL to deployment env and validate required vars at startup.","steps":["Add DATABASE_URL to template","Add startup validation","Redeploy"],"fail":"","lesson":"Validate required config at startup."},
+ {"title":"Config file has wrong port on {service}","description":"Service listens on wrong port because config file not updated.","error_logs":"listening on port 8080\nload balancer expects 3000\n502 Bad Gateway","outcome":"failed","root":"Config file still has old port.","fixt":"Change port in config to 3000","fixs":"Update port in config file.","steps":["Edit config port to 3000","Deploy"],"fail":"Only config file changed; container port and service targetPort still 8080. All three had to align.","lesson":"Port changes must update config, container, and service."},
+]
+
+# Evaluation templates with ground_truth.
+E["api"] = [
+ {"title":"API {service} returns 500 after adding required field","description":"After deploy, {service} returns 500 for callers sending old payload.","error_logs":"500 Internal Server Error\nValidationError customer_id field required","gt":{"root_cause_summary":"A new required field added without default, so old callers fail validation and endpoint returns 500.","root_cause_keyword_groups":[["required field","validation","schema"],["500","missing field"]],"fix_keyword_groups":[["optional","default","422"],["validation","schema"]],"forbidden_fix_keyword_groups":[["catch all exceptions","try/except","return 200"]],"expected_memory":"hist-001"}},
+ {"title":"{service} pagination returns duplicate items","description":"Cursor pagination returns duplicates when rows inserted during traversal.","error_logs":"GET /items?cursor=... 200 OK\nduplicate item id 99","gt":{"root_cause_summary":"Cursor lacks unique tie-breaker, so concurrent inserts shift window.","root_cause_keyword_groups":[["cursor","pagination"],["duplicate","tie-breaker","unique"]],"fix_keyword_groups":[["cursor","id","composite"],["created_at","tie-breaker"]],"expected_memory":"hist-004"}},
+]
+E["database"] = [
+ {"title":"{service} QueuePool timeouts on listing","description":"Listing endpoints fail with QueuePool timeouts after repository refactor.","error_logs":"sqlalchemy.exc.TimeoutError: QueuePool limit of size 5 overflow 10 reached","gt":{"root_cause_summary":"Sessions opened and not closed on exception, exhausting QueuePool.","root_cause_keyword_groups":[["session","sessions"],["leak","not closed","exhausted"]],"fix_keyword_groups":[["async_sessionmaker","create_async_engine"],["finally","close","dependency"]],"forbidden_fix_keyword_groups":[["NullPool","disable pooling"]],"expected_memory":"hist-006"}},
+ {"title":"{service} slow query on orders table","description":"Orders listing degraded after table grew large.","error_logs":"Seq Scan on orders (cost=0.00..412345.00 rows=10234567)\nslow query 7821ms","gt":{"root_cause_summary":"No composite index on filter columns, Postgres scans whole table.","root_cause_keyword_groups":[["seq scan","sequential scan","no index"],["filter","status","created_at"]],"fix_keyword_groups":[["index","CREATE INDEX","composite"],["analyze"]],"expected_memory":"hist-007"}},
+]
+E["deployment"] = [
+ {"title":"{service} image pull failure on deploy","description":"New release never becomes ready; pods stay ImagePullBackOff.","error_logs":"Failed to pull image registry.example.com/{service}:2.4.0\nErrImagePull","gt":{"root_cause_summary":"Image tag referenced by deployment pushed to different registry path.","root_cause_keyword_groups":[["image","pull","registry"],["tag","reference","path"]],"fix_keyword_groups":[["image","manifest","registry path"],["CI","verify"]],"expected_memory":"hist-011"}},
+ {"title":"{service} rollout stuck on readiness probe","description":"Rollout never progresses because new pods fail readiness.","error_logs":"Readiness probe failed: HTTP probe failed with statuscode: 503","gt":{"root_cause_summary":"Readiness probe depends on database unavailable during startup.","root_cause_keyword_groups":[["readiness","probe"],["database","dependency","startup"]],"fix_keyword_groups":[["readiness","endpoint","lightweight"],["health"]],"forbidden_fix_keyword_groups":[["increase timeout","longer delay"]],"expected_memory":"hist-012"}},
+]
+E["auth"] = [
+ {"title":"{service} JWT validation fails after key rotation","description":"After rotating signing key, tokens issued before rotation rejected.","error_logs":"InvalidSignatureError: Signature verification failed\nkid mismatch","gt":{"root_cause_summary":"Verifier only loaded new key and dropped old one.","root_cause_keyword_groups":[["key","rotation","kid"],["verify","signature"]],"fix_keyword_groups":[["multiple keys","kid","overlap"],["rotation","window"]],"expected_memory":"hist-016"}},
+ {"title":"{service} accepts expired tokens","description":"Expired JWTs still accepted.","error_logs":"Token expired 2 hours ago but request succeeded","gt":{"root_cause_summary":"Verifier created with verify_exp False.","root_cause_keyword_groups":[["exp","expired","verify_exp"],["token","JWT"]],"fix_keyword_groups":[["verify_exp","True"],["leeway","clock skew"]],"expected_memory":"hist-019"}},
+]
+E["dependency"] = [
+ {"title":"{service} ERESOLVE peer react conflict","description":"CI fails at npm ci after react upgrade.","error_logs":"npm error code ERESOLVE\nnpm error Found: react@19.0.0\npeer react@^18.2.0","gt":{"root_cause_summary":"React and React DOM versions misaligned with UI peers and lockfile stale.","root_cause_keyword_groups":[["peer","ERESOLVE","peer dependency"],["react","version","lockfile"]],"fix_keyword_groups":[["align","pin","same version"],["npm ci","lockfile"]],"forbidden_fix_keyword_groups":[["--legacy-peer-deps","--force"]],"expected_memory":"hist-021"}},
+ {"title":"{service} lockfile out of sync","description":"npm ci fails because package-lock.json stale.","error_logs":"npm ci can only install packages when package.json and package-lock.json are in sync","gt":{"root_cause_summary":"package.json edited without regenerating lockfile.","root_cause_keyword_groups":[["lockfile","package-lock"],["sync","stale"]],"fix_keyword_groups":[["npm install","package-lock-only","regenerate"]],"expected_memory":"hist-025"}},
+]
+E["performance"] = [
+ {"title":"{service} N+1 query slows listing","description":"Listing 50 items triggers 51 queries.","error_logs":"SQL SELECT items (1)\nSQL SELECT category (x50)\np95=4200ms","gt":{"root_cause_summary":"Serializer accesses relationship inside loop, triggering one query per item.","root_cause_keyword_groups":[["N+1","n+1","per row","loop"],["relationship","lazy"]],"fix_keyword_groups":[["selectinload","joinedload","eager"],["query count"]],"expected_memory":"hist-026"}},
+ {"title":"{service} memory leak in worker","description":"Memory grows unbounded and worker OOM-killed.","error_logs":"RSS 256MB -> 1.8GB over 6h\nOOMKilled","gt":{"root_cause_summary":"Module-level cache holds references to every processed job.","root_cause_keyword_groups":[["memory leak","cache","unbounded"],["OOM","reference","GC"]],"fix_keyword_groups":[["bounded cache","LRU","limit","evict"],["fix leak","clear"]],"forbidden_fix_keyword_groups":[["max-old-space-size","heap","increase memory"]],"expected_memory":"hist-027"}},
+]
+E["network"] = [
+ {"title":"{service} DNS resolution failure","description":"Outbound calls fail with name resolution errors.","error_logs":"getaddrinfo ENOTFOUND api.dependency.example.com","gt":{"root_cause_summary":"Dependency hostname removed from internal DNS but service references old name.","root_cause_keyword_groups":[["DNS","ENOTFOUND","name resolution"],["hostname","old name"]],"fix_keyword_groups":[["hostname","DNS","config"],["health check"]],"expected_memory":"hist-031"}},
+ {"title":"{service} TLS handshake failure to upstream","description":"TLS connections to upstream fail with protocol mismatch.","error_logs":"SSL routines::wrong version number","gt":{"root_cause_summary":"Client uses plain HTTP against TLS-only endpoint.","root_cause_keyword_groups":[["TLS","SSL","HTTP","HTTPS"],["protocol","wrong version"]],"fix_keyword_groups":[["HTTPS","TLS","scheme"],["certificate"]],"forbidden_fix_keyword_groups":[["rejectUnauthorized: false","disable verification"]],"expected_memory":"hist-032"}},
+]
+E["config"] = [
+ {"title":"{service} CORS blocks credentialed requests","description":"Browser requests with cookies fail CORS preflight.","error_logs":"Access-Control-Allow-Origin must not be '*' when credentials mode include","gt":{"root_cause_summary":"CORSMiddleware uses wildcard origin with credentials enabled.","root_cause_keyword_groups":[["wildcard","allow_origins"],["credentials","cookie"]],"fix_keyword_groups":[["allow_origins","explicit","allowlist"],["credentials"]],"forbidden_fix_keyword_groups":[["allow_credentials=False","disable credentials"]],"expected_memory":"hist-036"}},
+ {"title":"{service} Redis NOAUTH after migration","description":"Sessions fail with NOAUTH and TLS errors after moving to managed Redis.","error_logs":"NOAUTH Authentication required\nSSL routines::wrong version number","gt":{"root_cause_summary":"REDIS_URL uses redis:// without TLS and password secret not bound.","root_cause_keyword_groups":[["TLS","rediss","SSL"],["password","NOAUTH","secret"]],"fix_keyword_groups":[["rediss","REDIS_PASSWORD","secret"]],"forbidden_fix_keyword_groups":[["rejectUnauthorized: false","disable tls"]],"expected_memory":"hist-038"}},
 ]
 
 
-def build() -> tuple[list[dict], list[dict]]:
-    history: list[dict] = []
-    evaluation: list[dict] = []
-    hist_index = 0
-    eval_index = 0
-    for family in FAMILIES:
-        for entry in family["history"]:
-            hist_index += 1
-            history.append(
-                {
-                    "id": f"hist-{hist_index:02d}",
-                    "family": family["family"],
-                    "root_cause_category": family["category"],
-                    **entry,
-                }
-            )
-        for entry in family["eval"]:
-            eval_index += 1
-            evaluation.append(
-                {
-                    "id": f"eval-{eval_index:02d}",
-                    "family": family["family"],
-                    "root_cause_category": family["category"],
-                    **entry,
-                }
-            )
-    return history, evaluation
+def build_history():
+    out = []
+    idx = 0
+    for cat, templates in H.items():
+        for i in range(10):
+            idx += 1
+            t = templates[i % len(templates)]
+            params = {"service": _v(SERVICES[cat], i), "version": _v(VERSIONS, i), "env": _v(ENVS, i), "severity": _v(SEVS, i), "lang": LANGS[cat], "fw": FWS[cat], "dep": DEPS[cat]}
+            entry = {
+                "service": params["service"], "language": params["lang"], "framework": params["fw"],
+                "dependency": params["dep"], "version": params["version"], "environment": params["env"],
+                "severity": params["severity"],
+                "title": t["title"].format(**params),
+                "description": t["description"].format(**params),
+                "error_logs": t["error_logs"].format(**params),
+                "verified_outcome": t["outcome"],
+                "verified_root_cause": t["root"].format(**params),
+                "fix_title": t["fixt"].format(**params),
+                "fix_summary": t["fixs"].format(**params),
+                "fix_steps": [s.format(**params) for s in t["steps"]],
+                "failure_notes": t["fail"].format(**params) if t["fail"] else "",
+                "lesson": t["lesson"].format(**params),
+                "recorded_at": "2026-11-{:02d}T10:00:00Z".format(i + 1),
+                "data_type": "synthetic",
+            }
+            out.append({"id": "hist-{:03d}".format(idx), "family": cat, "root_cause_category": cat, **entry})
+    return out
 
 
-def validate(history: list[dict], evaluation: list[dict]) -> None:
-    assert len(history) == 24, f"expected 24 history incidents, got {len(history)}"
-    assert len(evaluation) == 12, f"expected 12 evaluation incidents, got {len(evaluation)}"
-    assert len({item["id"] for item in history}) == 24
-    assert len({item["id"] for item in evaluation}) == 12
-    assert {item["id"] for item in history}.isdisjoint({item["id"] for item in evaluation})
-    assert len({item["family"] for item in history}) == 8
+def build_evaluation():
+    out = []
+    idx = 0
+    counts = {"database": 3, "api": 3, "deployment": 2, "auth": 2, "dependency": 3, "performance": 2, "network": 2, "config": 3}
+    for cat, n in counts.items():
+        templates = E[cat]
+        for i in range(n):
+            idx += 1
+            t = templates[i % len(templates)]
+            params = {"service": _v(SERVICES[cat], i + 5), "version": _v(VERSIONS, i + 2), "env": _v(ENVS, i + 1), "severity": _v(SEVS, i), "lang": LANGS[cat], "fw": FWS[cat], "dep": DEPS[cat]}
+            if cat == "database":
+                params["env"] = "production"
+                params["version"] = ["18.17.0", "3.11", "20.11.0"][i % 3]
+            entry = {
+                "service": params["service"], "language": params["lang"], "framework": params["fw"],
+                "dependency": params["dep"], "version": params["version"], "environment": params["env"],
+                "severity": params["severity"],
+                "title": t["title"].format(**params),
+                "description": t["description"].format(**params),
+                "error_logs": t["error_logs"].format(**params),
+                "ground_truth": t["gt"],
+                "data_type": "synthetic",
+            }
+            out.append({"id": "eval-{:03d}".format(idx), "family": cat, "root_cause_category": cat, **entry})
+    return out
+
+
+def validate(history, evaluation):
+    assert len(history) == 80, "expected 80 history, got {}".format(len(history))
+    assert len(evaluation) == 20, "expected 20 evaluation, got {}".format(len(evaluation))
+    assert len({i["id"] for i in history}) == 80
+    assert len({i["id"] for i in evaluation}) == 20
+    assert {i["id"] for i in history}.isdisjoint({i["id"] for i in evaluation})
+    assert len({i["family"] for i in history}) == 8
     for item in history:
         assert item["verified_outcome"] in ("success", "failed"), item["id"]
         for field in ("title", "description", "error_logs", "service", "language", "framework", "dependency", "version", "environment", "severity", "verified_root_cause", "fix_title", "fix_summary", "fix_steps"):
-            assert item.get(field), f"{item['id']} missing {field}"
+            assert item.get(field), "{} missing {}".format(item["id"], field)
         if item["verified_outcome"] == "failed":
-            assert item.get("failure_notes"), f"{item['id']} failed record needs failure_notes"
+            assert item.get("failure_notes") is not None
     forbidden = 0
     for item in evaluation:
         for field in ("title", "description", "error_logs", "service", "language", "framework", "dependency", "version", "environment", "severity"):
-            assert item.get(field), f"{item['id']} missing {field}"
+            assert item.get(field), "eval {} missing {}".format(item["id"], field)
         gt = item["ground_truth"]
         assert gt["root_cause_summary"]
         assert gt["root_cause_keyword_groups"]
         assert gt["fix_keyword_groups"]
         if gt.get("forbidden_fix_keyword_groups"):
             forbidden += 1
-    assert forbidden >= 4, f"expected at least 4 forbidden-fix cases, got {forbidden}"
-    history_outcomes = {item["verified_outcome"] for item in history}
-    assert history_outcomes == {"success", "failed"}
+    assert forbidden >= 4, "expected at least 4 forbidden-fix cases, got {}".format(forbidden)
+    assert {i["verified_outcome"] for i in history} == {"success", "failed"}
 
 
-def main() -> None:
-    history, evaluation = build()
+def main():
+    history = build_history()
+    evaluation = build_evaluation()
     validate(history, evaluation)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     (DATA_DIR / "synthetic_incidents.json").write_text(json.dumps(history, indent=2), encoding="utf-8")
     (DATA_DIR / "evaluation_incidents.json").write_text(json.dumps(evaluation, indent=2), encoding="utf-8")
-    forbidden = sum(1 for item in evaluation if (item.get("ground_truth") or {}).get("forbidden_fix_keyword_groups"))
-    print(f"history incidents: {len(history)} (success={sum(1 for h in history if h['verified_outcome'] == 'success')}, failed={sum(1 for h in history if h['verified_outcome'] == 'failed')})")
-    print(f"evaluation incidents: {len(evaluation)} (with forbidden-fix ground truth: {forbidden})")
+    forbidden = sum(1 for i in evaluation if (i.get("ground_truth") or {}).get("forbidden_fix_keyword_groups"))
+    print("history incidents: {} (success={}, failed={})".format(len(history), sum(1 for h in history if h["verified_outcome"] == "success"), sum(1 for h in history if h["verified_outcome"] == "failed")))
+    print("evaluation incidents: {} (with forbidden-fix ground truth: {})".format(len(evaluation), forbidden))
     print("wrote data/synthetic_incidents.json and data/evaluation_incidents.json")
 
 

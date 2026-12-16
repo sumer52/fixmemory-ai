@@ -6,7 +6,7 @@ This is the timed script for the live demo. All URLs and numbers below are from 
 
 1. Backend running with real keys (`backend/.env`): `HINDSIGHT_API_KEY`, `GROQ_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_KEY`.
 2. Frontend running with `VITE_API_BASE_URL` pointing at the backend.
-3. Demo bank seeded once: on the Memory tab, click **Seed 24 history incidents** (or `POST /api/memory/seed`). Wait until it finishes (about 30–60 seconds).
+3. Demo bank seeded once: on the Memory tab, click **Seed 80 history incidents** (or `POST /api/memory/seed`). Wait until it finishes (about 30–60 seconds).
 4. Groq free tier allows 8,000 tokens per minute. If an analysis pauses for 20–30 seconds, the client is retrying a rate limit. Do not click twice.
 5. Have the Memory tab open once before the demo so stats are visible.
 

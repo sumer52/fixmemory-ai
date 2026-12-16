@@ -9,6 +9,7 @@ from ..config import Settings
 from ..errors import AppError, HindsightError, NotConfiguredError
 from ..security import error_signature
 from ..storage import now_iso
+from .evidence import build_evidence
 from .hindsight import NOT_CONFIGURED, HindsightClient
 
 OUTCOME_VALUE = {"success": "verified_success", "failed": "verified_failed", "partial": "partial"}
@@ -220,6 +221,58 @@ class MemoryService:
             "feedback": updated or feedback,
             "memory_event": event,
             "message": "Verified lesson stored in Hindsight memory.",
+        }
+
+    async def recall_history(
+        self,
+        query: str,
+        *,
+        service: str = "",
+        version: str = "",
+        environment: str = "",
+        limit: int = 8,
+        budget: str | None = None,
+    ) -> dict[str, Any]:
+        """Retrieve ranked historical incident evidence from Hindsight without running an analysis.
+
+        Compatibility (exact, compatible, mismatch, unknown) is computed against the
+        optional service, version and environment passed by the caller. Hindsight errors
+        stay as safe HindsightError responses (502/504), never raw upstream bodies.
+        """
+        clean_query = (query or "").strip()
+        if len(clean_query) < 2:
+            raise AppError("validation_error", "Recall query must have at least 2 characters.", 422)
+        if not self.hindsight.configured:
+            raise NotConfiguredError(f"{NOT_CONFIGURED} Historical memory search needs a Hindsight key.")
+        recall = await self.hindsight.recall(
+            self.settings.hindsight_bank_id,
+            clean_query,
+            budget=budget or self.settings.hindsight_recall_budget,
+            max_tokens=self.settings.recall_max_tokens,
+        )
+        context = {
+            "service": (service or "").strip(),
+            "version": (version or "").strip(),
+            "environment": (environment or "").strip(),
+        }
+        max_items = max(1, min(int(limit or 8), 20))
+        items = build_evidence(recall["results"], context, max_items=max_items)
+        if context["service"]:
+            service_lower = context["service"].lower()
+            # Put records for the requested service first, keep the rest as related evidence.
+            items.sort(key=lambda item: 0 if str(item.get("service") or "").lower() == service_lower else 1)
+        warnings: list[str] = []
+        if not items:
+            warnings.append("Hindsight recall returned no relevant memory for this query.")
+        return {
+            "query": clean_query,
+            "context": context,
+            "bank_id": self.settings.hindsight_bank_id,
+            "items": items,
+            "count": len(items),
+            "raw_count": recall["count"],
+            "latency_ms": recall["latency_ms"],
+            "warnings": warnings,
         }
 
     def _history_record(self, entry: dict[str, Any]) -> dict[str, Any]:
