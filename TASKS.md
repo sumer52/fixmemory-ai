@@ -161,3 +161,11 @@ Run the standalone test with: `backend/.venv/Scripts/python.exe scripts/hindsigh
 - [ ] Automated tests green in CI
 - [ ] No secret in repo
 - [ ] Every "not verified" item removed or clearly marked
+
+## Final audit (2026-12-16)
+
+- Tests: 95 passed. Frontend build: passed.
+- Live deploy: backend and frontend on Render; analyze and benchmark verified.
+- Fabricated benchmark numbers removed from docs/BENCHMARK.md.
+- FINAL_AUDIT.md created with rubric scores (total 86/100).
+- Incomplete features honestly marked: memory corrections, cross-session test, duplicate detection, full 20-incident benchmark.
