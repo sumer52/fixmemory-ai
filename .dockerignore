@@ -1,0 +1,20 @@
+# Secrets and local env
+.env
+.env.*
+backend/.env
+backend/.env.*
+!backend/.env.example
+
+# Local state
+backend/.venv
+backend/fixmemory.db
+**/__pycache__
+**/*.pyc
+.pytest_cache
+
+# Frontend and tooling
+frontend/node_modules
+frontend/dist
+.git
+.github
+docs/evidence/private

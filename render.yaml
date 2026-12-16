@@ -1,0 +1,51 @@
+# Render Blueprint for the FixMemory AI backend.
+# Dashboard: New > Blueprint > connect the GitHub repo. Then fill the secret env vars
+# marked "sync: false" (HINDSIGHT_API_KEY, GROQ_API_KEY, SUPABASE_SERVICE_KEY).
+services:
+  - type: web
+    name: fixmemory-ai-api
+    runtime: python
+    plan: free
+    region: oregon
+    rootDir: backend
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: APP_ENV
+        value: production
+      - key: STORAGE_BACKEND
+        value: supabase
+      - key: HINDSIGHT_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        value: https://ritubswqivorqvsksfex.supabase.co
+      - key: SUPABASE_SERVICE_KEY
+        sync: false
+      - key: HINDSIGHT_BANK_ID
+        value: fixmemory-ai
+      - key: HINDSIGHT_BENCH_BANK_ID
+        value: fixmemory-ai-bench
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: GROQ_TIMEOUT_SECONDS
+        value: "60"
+      - key: HINDSIGHT_TIMEOUT_SECONDS
+        value: "60"
+      - key: RECALL_MAX_TOKENS
+        value: "4000"
+      - key: MAX_EVIDENCE
+        value: "6"
+      # Set this to the deployed Vercel URL after the frontend is live.
+      # Vercel preview URLs (*.vercel.app) are allowed by ALLOW_VERCEL_PREVIEWS.
+      - key: CORS_ORIGINS
+        value: https://fixmemory-ai.vercel.app
+      - key: ALLOW_VERCEL_PREVIEWS
+        value: "true"
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "120"

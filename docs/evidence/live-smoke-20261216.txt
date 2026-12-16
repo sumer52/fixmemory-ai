@@ -1,0 +1,22 @@
+# FixMemory AI live smoke check — 2026-12-16T14:57:29.445710+00:00
+
+## Hindsight
+PUT bank -> HTTP 200
+bank keys: ['background', 'bank_id', 'disposition', 'mission', 'name']
+POST retain -> HTTP 200 in 3860 ms
+retain response: {"success": true, "bank_id": "fixmemory-ai-test", "items_count": 1, "async": false, "usage": {"input_tokens": 2280, "output_tokens": 640, "total_tokens": 2920, "cached_tokens": 1975, "thoughts_tokens": 0}}
+POST recall -> HTTP 200, results=9
+recall MATCH id=710416bf-969f-4af7-a7ef-e060650bce21 type=world scores={"final": 0.7777777777777778, "reranker": null, "semantic": 0.7370920777320862, "keyword": 1.282135009765625}
+matched fact: The incident was resolved by releasing the database client in a finally block and setting idleTimeoutMillis to 10000. | When: 2026-12-16 | Where: production
+POST reflect -> HTTP 200
+reflect structured_output present=True, based_on_memories=9, usage={"input_tokens": 22664, "output_tokens": 481, "total_tokens": 23145, "cached_tokens": 9078, "thoughts_tokens": 0}
+reflect text: The lesson learned from the database connection leak in the **payments-api** service involves ensuring robust resource management within the application's connection handling logic. Following a production incident where the Node.js API encountered 'timeout exceeded when trying to connect' errors due
+
+## Groq
+GET models -> HTTP 200, count=11
+configured model 'openai/gpt-oss-120b' present=True
+POST chat/completions -> HTTP 200 in 792 ms
+json parsed: {"ok": true, "service": "fixmemory-ai", "reason": "smoke check"}
+usage: {"queue_time": 0.369031274, "prompt_tokens": 138, "prompt_time": 0.007321167, "completion_tokens": 94, "completion_time": 0.195243128, "total_tokens": 232, "total_time": 0.202564295, "completion_tokens_details": {"reasoning_tokens": 68}}
+
+OVERALL: PASS

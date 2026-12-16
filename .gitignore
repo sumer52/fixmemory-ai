@@ -1,0 +1,42 @@
+# Secrets and local env
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+!backend/.env.example
+frontend/.env.local
+frontend/.env.*
+!frontend/.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+backend/fixmemory.db
+*.sqlite
+*.sqlite3
+
+# Node
+node_modules/
+dist/
+frontend/dist/
+.vite/
+npm-debug.log*
+
+# OS and editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local evidence that may contain private data
+docs/evidence/private/
+
+# Agent workspace metadata
+.freebuff/
+.cloud-attachments/

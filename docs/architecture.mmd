@@ -1,0 +1,28 @@
+flowchart LR
+    U[Engineer] --> FE[React + Vite + Tailwind dashboard]
+    FE -->|HTTPS JSON| API[FastAPI backend]
+
+    subgraph Backend[FixMemory AI API]
+        API --> AN[Analysis service]
+        AN --> SEC[Redaction and validation]
+        AN --> EV[Evidence builder and ranking]
+        AN --> GR[Deterministic guardrail]
+        API --> MEM[Memory service]
+        API --> PAT[Pattern service]
+        API --> BEN[Benchmark service]
+        BEN --> SC[Keyword scoring]
+    end
+
+    EV -->|Recall| HS[(Hindsight Cloud)]
+    MEM -->|Retain verified feedback| HS
+    PAT -->|Reflect| HS
+    BEN -->|Recall from benchmark bank| HS
+    AN -->|JSON mode| GQ[Groq openai/gpt-oss-120b]
+    BEN -->|same model, memory on/off| GQ
+    API --> DB[(Supabase Postgres REST)]
+    API -.->|SQLite fallback| SQ[(Local SQLite)]
+
+    subgraph Data[Synthetic datasets]
+        H[24 history incidents] -->|seed only| HS
+        E[12 held-out evaluation incidents] -->|never seeded| BEN
+    end

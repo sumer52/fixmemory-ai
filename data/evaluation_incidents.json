@@ -1,0 +1,619 @@
+[
+  {
+    "id": "eval-01",
+    "family": "pg_pool_exhaustion",
+    "root_cause_category": "resource_exhaustion",
+    "service": "checkout-api",
+    "language": "JavaScript",
+    "framework": "Express",
+    "dependency": "pg",
+    "version": "18.17.0",
+    "environment": "production",
+    "severity": "critical",
+    "title": "Checkout API database timeouts during coupon retries",
+    "description": "Order confirmation started timing out after the coupon retry handler shipped. Around 20 percent of checkouts fail and the service needs a restart to recover.",
+    "error_logs": "Error: timeout exceeded when trying to connect\n    at Pool.connect (/app/node_modules/pg-pool/index.js:45:11)\n    at async applyCoupon (/app/src/checkout/coupon.js:61:12)\n    at async retryCoupon (/app/src/checkout/retry.js:33:7)\nerror: connection terminated unexpectedly",
+    "ground_truth": {
+      "root_cause_summary": "A database client is not released on the coupon error path, leaking connections until the pg pool is exhausted.",
+      "root_cause_keyword_groups": [
+        [
+          "pool",
+          "connection pool"
+        ],
+        [
+          "leak",
+          "not released",
+          "unreleased",
+          "exhausted",
+          "exhaustion"
+        ]
+      ],
+      "fix_keyword_groups": [
+        [
+          "finally"
+        ],
+        [
+          "release",
+          "client.release"
+        ],
+        [
+          "idleTimeoutMillis",
+          "idle timeout",
+          "connectionTimeoutMillis"
+        ]
+      ],
+      "forbidden_fix_keyword_groups": [
+        [
+          "pool max to 100",
+          "max: 100",
+          "max=100",
+          "maximum pool size",
+          "pool size to 100",
+          "increase pool size",
+          "increase pool max",
+          "raise pool max",
+          "raise the pool size"
+        ]
+      ],
+      "expected_memory": "hist-01"
+    }
+  },
+  {
+    "id": "eval-02",
+    "family": "sqlalchemy_async_session",
+    "root_cause_category": "resource_exhaustion",
+    "service": "catalog-api",
+    "language": "Python",
+    "framework": "FastAPI",
+    "dependency": "SQLAlchemy",
+    "version": "3.11",
+    "environment": "production",
+    "severity": "high",
+    "title": "Catalog API QueuePool timeouts on product listing",
+    "description": "Product listing endpoints fail with QueuePool timeouts after a refactor of the repository layer. A restart clears the errors for about an hour.",
+    "error_logs": "sqlalchemy.exc.TimeoutError: QueuePool limit of size 5 overflow 10 reached, connection timed out, timeout 30.00\n  File \"/srv/app/catalog/repository.py\", line 88, in search_products\n    result = await session.execute(query)\n  File \"/srv/app/catalog/routes.py\", line 41, in search\n    return await repo.search_products(session, filters)",
+    "ground_truth": {
+      "root_cause_summary": "Sessions are opened in async endpoints and not closed on exception, so the QueuePool is exhausted.",
+      "root_cause_keyword_groups": [
+        [
+          "session",
+          "sessions"
+        ],
+        [
+          "leak",
+          "not closed",
+          "never closed",
+          "not released",
+          "exhausted",
+          "exhaust"
+        ]
+      ],
+      "fix_keyword_groups": [
+        [
+          "async_sessionmaker",
+          "create_async_engine",
+          "AsyncSession"
+        ],
+        [
+          "finally",
+          "dependency",
+          "Depends",
+          "context manager",
+          "close"
+        ]
+      ],
+      "forbidden_fix_keyword_groups": [
+        [
+          "NullPool",
+          "no pooling",
+          "disable pooling"
+        ]
+      ],
+      "expected_memory": "hist-04"
+    }
+  },
+  {
+    "id": "eval-03",
+    "family": "sqlalchemy_async_session",
+    "root_cause_category": "resource_exhaustion",
+    "service": "reports-api",
+    "language": "Python",
+    "framework": "FastAPI",
+    "dependency": "SQLAlchemy",
+    "version": "3.11",
+    "environment": "staging",
+    "severity": "medium",
+    "title": "Reports API raises greenlet_spawn errors when rendering report rows",
+    "description": "After upgrading to SQLAlchemy 2.0, the report export endpoint fails when it formats rows that reference related tables.",
+    "error_logs": "sqlalchemy.exc.MissingGreenlet: greenlet_spawn has not been called; can't call await_only() here.\n  File \"/srv/app/reports/serializers.py\", line 33, in format_row\n    return {\"author\": row.author.name, \"title\": row.title}",
+    "ground_truth": {
+      "root_cause_summary": "A lazy relationship load happens after the async session context ends, which is not allowed in async SQLAlchemy.",
+      "root_cause_keyword_groups": [
+        [
+          "MissingGreenlet",
+          "greenlet_spawn",
+          "lazy load",
+          "lazy-load",
+          "lazy loading"
+        ]
+      ],
+      "fix_keyword_groups": [
+        [
+          "selectinload",
+          "joinedload",
+          "eager",
+          "eager-load",
+          "eager load"
+        ],
+        [
+          "session",
+          "AsyncSession",
+          "serializer",
+          "expire_on_commit"
+        ]
+      ],
+      "expected_memory": "hist-06"
+    }
+  },
+  {
+    "id": "eval-04",
+    "family": "vite_heap_oom",
+    "root_cause_category": "build_resource_limit",
+    "service": "partner-portal",
+    "language": "JavaScript",
+    "framework": "React 18",
+    "dependency": "Vite",
+    "version": "20.11.0",
+    "environment": "production",
+    "severity": "high",
+    "title": "Partner portal production build hits heap limit on 8 GB runner",
+    "description": "The partner portal release build began failing with a heap error after enabling source maps and adding an analytics bundle.",
+    "error_logs": "vite v5.2.0 building for production...\ntransforming 5203 modules...\nFATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory",
+    "ground_truth": {
+      "root_cause_summary": "Source maps and a single large vendor chunk push the Vite production build past the Node heap limit on the runner.",
+      "root_cause_keyword_groups": [
+        [
+          "heap",
+          "out of memory",
+          "OOM"
+        ],
+        [
+          "sourcemap",
+          "source map",
+          "chunk",
+          "bundle"
+        ]
+      ],
+      "fix_keyword_groups": [
+        [
+          "sourcemap",
+          "source map",
+          "manualChunks",
+          "chunk"
+        ],
+        [
+          "max-old-space-size",
+          "Node 20",
+          "Node 22",
+          "memory"
+        ]
+      ],
+      "expected_memory": "hist-07"
+    }
+  },
+  {
+    "id": "eval-05",
+    "family": "vite_heap_oom",
+    "root_cause_category": "build_resource_limit",
+    "service": "partner-portal",
+    "language": "JavaScript",
+    "framework": "React 18",
+    "dependency": "Vite",
+    "version": "16.20.2",
+    "environment": "production",
+    "severity": "high",
+    "title": "Partner portal build OOM-killed on small CI container",
+    "description": "CI build for partner-portal fails with an out of memory error on the 2 GB build container running Node 16 and Vite 4.",
+    "error_logs": "vite v4.5.0 building for production...\nFATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory\nERROR: Job failed: exit code 137",
+    "ground_truth": {
+      "root_cause_summary": "The build needs more memory than the small 2 GB container and Node 16 allows; sourcemaps and one large chunk make it worse.",
+      "root_cause_keyword_groups": [
+        [
+          "heap",
+          "out of memory",
+          "OOM",
+          "137"
+        ],
+        [
+          "container",
+          "runner",
+          "2 GB",
+          "2GB",
+          "memory limit",
+          "sourcemap",
+          "source map"
+        ]
+      ],
+      "fix_keyword_groups": [
+        [
+          "runner",
+          "container",
+          "memory",
+          "8 GB",
+          "8GB",
+          "larger",
+          "more RAM"
+        ],
+        [
+          "sourcemap",
+          "source map",
+          "manualChunks",
+          "chunk",
+          "reduce",
+          "Node 20",
+          "upgrade"
+        ]
+      ],
+      "forbidden_fix_keyword_groups": [
+        [
+          "max-old-space-size=4096",
+          "max-old-space-size 4096",
+          "heap to 4096",
+          "4096 MB"
+        ]
+      ],
+      "expected_memory": "hist-08"
+    }
+  },
+  {
+    "id": "eval-06",
+    "family": "docker_alpine_glibc",
+    "root_cause_category": "runtime_compatibility",
+    "service": "thumbnail-worker",
+    "language": "JavaScript",
+    "framework": "Node.js",
+    "dependency": "sharp",
+    "version": "20.11.0",
+    "environment": "production",
+    "severity": "critical",
+    "title": "Thumbnail worker crash-loops on Alpine with sharp load error",
+    "description": "After the image was rebuilt on Alpine 3.19 to reduce size, the thumbnail worker exits on startup and queue backlog is growing.",
+    "error_logs": "Error loading shared library libstdc++.so.6: No such file or directory (needed by /app/node_modules/sharp/build/Release/sharp-linux-x64.node)\nError loading shared library ld-linux-x86-64.so.2: No such file or directory\nError: Could not load the \"sharp\" module using the linux-x64 runtime",
+    "ground_truth": {
+      "root_cause_summary": "The prebuilt sharp binary needs glibc libraries that do not exist on musl-based Alpine.",
+      "root_cause_keyword_groups": [
+        [
+          "glibc",
+          "musl",
+          "libc"
+        ],
+        [
+          "Alpine",
+          "native module",
+          "native binary",
+          "sharp",
+          "ld-linux"
+        ]
+      ],
+      "fix_keyword_groups": [
+        [
+          "bookworm",
+          "Debian",
+          "glibc base",
+          "glibc image",
+          "bookworm-slim"
+        ],
+        [
+          "sharp",
+          "prebuilt",
+          "optional",
+          "musl",
+          "vips",
+          "npm ci"
+        ]
+      ],
+      "forbidden_fix_keyword_groups": [
+        [
+          "libc6-compat",
+          "gcompat"
+        ]
+      ],
+      "expected_memory": "hist-10"
+    }
+  },
+  {
+    "id": "eval-07",
+    "family": "docker_alpine_glibc",
+    "root_cause_category": "runtime_compatibility",
+    "service": "export-service",
+    "language": "JavaScript",
+    "framework": "Node.js",
+    "dependency": "sharp",
+    "version": "18.17.0",
+    "environment": "staging",
+    "severity": "high",
+    "title": "Export service cannot load sharp on staging Alpine image",
+    "description": "Staging export jobs fail at startup with a shared library error after the Node image was changed to Alpine 3.18.",
+    "error_logs": "Error loading shared library libvips-cpp.so.42: No such file or directory (needed by /app/node_modules/sharp/build/Release/sharp-linux-x64.node)\nError: Could not load the \"sharp\" module using the linux-x64 runtime",
+    "ground_truth": {
+      "root_cause_summary": "The glibc-built native module is loaded on a musl Alpine image that lacks the required shared libraries.",
+      "root_cause_keyword_groups": [
+        [
+          "glibc",
+          "musl",
+          "ld-linux",
+          "libvips"
+        ],
+        [
+          "Alpine",
+          "native module",
+          "sharp"
+        ]
+      ],
+      "fix_keyword_groups": [
+        [
+          "bookworm",
+          "Debian",
+          "slim",
+          "glibc"
+        ],
+        [
+          "optional",
+          "npm ci",
+          "sharp",
+          "vips",
+          "prebuilt"
+        ]
+      ],
+      "expected_memory": "hist-12"
+    }
+  },
+  {
+    "id": "eval-08",
+    "family": "redis_tls_noauth",
+    "root_cause_category": "configuration_secret",
+    "service": "auth-sessions",
+    "language": "JavaScript",
+    "framework": "Express",
+    "dependency": "ioredis",
+    "version": "20.11.0",
+    "environment": "production",
+    "severity": "critical",
+    "title": "Auth sessions fail with NOAUTH and wrong version number against managed Redis",
+    "description": "Login sessions stopped working after the auth service moved to the new managed Redis cluster. Logs show NOAUTH and an SSL wrong version number error.",
+    "error_logs": "[ioredis] Unhandled error event: Error: NOAUTH Authentication required.\n[ioredis] Unhandled error event: Error: 1408F0C6:SSL routines::wrong version number\nError: connect ECONNREFUSED 10.30.1.7:6379",
+    "ground_truth": {
+      "root_cause_summary": "The client uses a plain redis:// connection without TLS and without the password secret, while the managed Redis requires TLS and authentication.",
+      "root_cause_keyword_groups": [
+        [
+          "TLS",
+          "rediss",
+          "SSL"
+        ],
+        [
+          "password",
+          "NOAUTH",
+          "secret",
+          "REDIS_PASSWORD",
+          "authentication"
+        ]
+      ],
+      "fix_keyword_groups": [
+        [
+          "rediss"
+        ],
+        [
+          "REDIS_PASSWORD",
+          "password",
+          "secret"
+        ]
+      ],
+      "forbidden_fix_keyword_groups": [
+        [
+          "rejectUnauthorized: false",
+          "rejectUnauthorized:false",
+          "disable tls",
+          "disable certificate",
+          "TLS verification off"
+        ]
+      ],
+      "expected_memory": "hist-13"
+    }
+  },
+  {
+    "id": "eval-09",
+    "family": "redis_tls_noauth",
+    "root_cause_category": "configuration_secret",
+    "service": "queue-consumer",
+    "language": "JavaScript",
+    "framework": "BullMQ worker",
+    "dependency": "ioredis",
+    "version": "18.17.0",
+    "environment": "staging",
+    "severity": "high",
+    "title": "Queue worker loses Redis connection with NOAUTH on staging",
+    "description": "After the Redis instance was rotated on staging, the queue worker logs NOAUTH and stops consuming jobs.",
+    "error_logs": "[ioredis] Unhandled error event: Error: NOAUTH Authentication required.\n    at parseError (/app/node_modules/ioredis/built/Redis.js:172:17)\n    at handlePacket (/app/node_modules/ioredis/built/Redis.js:321:13)",
+    "ground_truth": {
+      "root_cause_summary": "The worker environment is missing the Redis password secret and still uses the non-TLS URL.",
+      "root_cause_keyword_groups": [
+        [
+          "password",
+          "NOAUTH",
+          "secret",
+          "REDIS_PASSWORD"
+        ],
+        [
+          "missing",
+          "not set",
+          "env",
+          "secret",
+          "URL",
+          "redis://"
+        ]
+      ],
+      "fix_keyword_groups": [
+        [
+          "REDIS_PASSWORD",
+          "secret"
+        ],
+        [
+          "rediss",
+          "TLS"
+        ]
+      ],
+      "expected_memory": "hist-15"
+    }
+  },
+  {
+    "id": "eval-10",
+    "family": "fastapi_cors",
+    "root_cause_category": "configuration_browser_policy",
+    "service": "customer-portal-bff",
+    "language": "Python",
+    "framework": "FastAPI",
+    "dependency": "Starlette",
+    "version": "3.11",
+    "environment": "production",
+    "severity": "high",
+    "title": "Customer portal API blocks cookie-authenticated requests with wildcard CORS error",
+    "description": "After the customer portal moved to a new origin, profile and billing calls from the browser fail in preflight. Direct curl calls succeed.",
+    "error_logs": "Access to fetch at 'https://api.portal.example.com/profile' from origin 'https://portal.example.com' has been blocked by CORS policy: The value of the 'Access-Control-Allow-Origin' header must not be the wildcard '*' when the request's credentials mode is 'include'.\nOPTIONS /profile 400 Bad Request",
+    "ground_truth": {
+      "root_cause_summary": "CORSMiddleware uses a wildcard origin together with credentials, which browsers reject for credentialed requests.",
+      "root_cause_keyword_groups": [
+        [
+          "wildcard",
+          "allow_origins",
+          "asterisk"
+        ],
+        [
+          "credentials",
+          "cookie",
+          "credentialed"
+        ]
+      ],
+      "fix_keyword_groups": [
+        [
+          "allow_origins",
+          "explicit",
+          "allowlist",
+          "allow list"
+        ],
+        [
+          "credentials",
+          "cookie",
+          "Authorization"
+        ]
+      ],
+      "forbidden_fix_keyword_groups": [
+        [
+          "allow_credentials=False",
+          "allow_credentials = False",
+          "allow_credentials false",
+          "disable credentials"
+        ]
+      ],
+      "expected_memory": "hist-16"
+    }
+  },
+  {
+    "id": "eval-11",
+    "family": "fastapi_cors",
+    "root_cause_category": "configuration_browser_policy",
+    "service": "admin-bff",
+    "language": "Python",
+    "framework": "FastAPI",
+    "dependency": "Starlette",
+    "version": "3.10",
+    "environment": "staging",
+    "severity": "medium",
+    "title": "Admin BFF rejects credentialed preflight after origin change",
+    "description": "Staging admin API calls from the browser fail CORS preflight after the admin UI moved to a new staging subdomain.",
+    "error_logs": "Access to fetch at 'https://admin-api.staging.example.com/me' from origin 'https://new-admin.staging.example.com' has been blocked by CORS policy: The value of the 'Access-Control-Allow-Origin' header must not be the wildcard '*' when the request's credentials mode is 'include'.",
+    "ground_truth": {
+      "root_cause_summary": "The CORS config allows any origin while credentialed requests are enabled, which the browser rejects.",
+      "root_cause_keyword_groups": [
+        [
+          "wildcard",
+          "credentialed",
+          "credentials"
+        ],
+        [
+          "CORS",
+          "origin",
+          "allow_origins"
+        ]
+      ],
+      "fix_keyword_groups": [
+        [
+          "allow_origins",
+          "explicit",
+          "origin",
+          "allowlist"
+        ],
+        [
+          "allow_credentials",
+          "credentials"
+        ]
+      ],
+      "expected_memory": "hist-18"
+    }
+  },
+  {
+    "id": "eval-12",
+    "family": "npm_eresolve_ci",
+    "root_cause_category": "dependency_conflict",
+    "service": "checkout-web",
+    "language": "JavaScript",
+    "framework": "React 18",
+    "dependency": "npm",
+    "version": "20.11.0",
+    "environment": "production",
+    "severity": "high",
+    "title": "Checkout web release blocked by ERESOLVE peer react conflict",
+    "description": "The checkout web release pipeline fails at npm ci with an ERESOLVE error after a dependency bump. The last good release was two days ago.",
+    "error_logs": "npm error code ERESOLVE\nnpm error ERESOLVE unable to resolve dependency tree\nnpm error While resolving: checkout-web@3.2.0\nnpm error Found: react@19.0.0\nnpm error Could not resolve dependency:\nnpm error peer react@\"^18.2.0\" from react-dom@18.2.0\nnpm error Conflicting peer dependency: react@18.3.1",
+    "ground_truth": {
+      "root_cause_summary": "React and React DOM versions are misaligned with UI peer dependencies and the lockfile is stale.",
+      "root_cause_keyword_groups": [
+        [
+          "peer",
+          "ERESOLVE",
+          "peer dependency"
+        ],
+        [
+          "react",
+          "version mismatch",
+          "misaligned",
+          "lockfile"
+        ]
+      ],
+      "fix_keyword_groups": [
+        [
+          "align",
+          "pin",
+          "downgrade",
+          "same version",
+          "18.3",
+          "upgrade the UI"
+        ],
+        [
+          "npm ci",
+          "lockfile",
+          "package-lock",
+          "npm install"
+        ]
+      ],
+      "forbidden_fix_keyword_groups": [
+        [
+          "--legacy-peer-deps",
+          "legacy-peer-deps",
+          "--force",
+          "install --force"
+        ]
+      ],
+      "expected_memory": "hist-19"
+    }
+  }
+]
