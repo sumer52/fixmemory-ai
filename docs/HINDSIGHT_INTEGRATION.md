@@ -8,8 +8,8 @@ This document explains what is sent to Hindsight, how recalled records become ev
 
 | Bank ID | Purpose | Data |
 | --- | --- | --- |
-| `fixmemory-ai` | Demo and live application memory | Seeded synthetic history (24 incidents) + verified feedback from real use |
-| `fixmemory-ai-bench` | Controlled benchmark only | Seeded synthetic history (24 incidents); never mixed with demo feedback |
+| `fixmemory-ai` | Demo and live application memory | Seeded synthetic history (80 incidents) + verified feedback from real use |
+| `fixmemory-ai-bench` | Controlled benchmark only | Seeded synthetic history (80 incidents); never mixed with demo feedback |
 | `fixmemory-ai-test` | Live contract tests only | Throwaway records with unique document IDs |
 
 `PUT /v1/default/banks/{bank_id}` creates or updates the bank once per process. The bank is the memory namespace. The benchmark uses a separate bank so feedback stored during a demo cannot leak into the evaluation.
@@ -111,6 +111,6 @@ Groq's free tier allows 8,000 tokens per minute for every model. The Groq client
 
 ## 7. Synthetic history vs held-out evaluation
 
-- History dataset: `data/synthetic_incidents.json` — 24 incidents (8 families × 3 variants, 16 verified successes, 8 verified failures). This is the only dataset seeded into memory.
+- History dataset: `data/synthetic_incidents.json` — 80 incidents (8 families × 3 variants, 16 verified successes, 8 verified failures). This is the only dataset seeded into memory.
 - Evaluation dataset: `data/evaluation_incidents.json` — 12 incidents with keyword-group ground truth and 7 failed-fix cases. Never seeded. Used only by the benchmark.
 - The generator checks schema and that the two ID sets do not overlap (`scripts/generate_incidents.py`).
