@@ -19,7 +19,7 @@ An incident-response assistant that recalls team experience and recommends fixes
 
 **Incident response with memory that learns only from human-verified fixes.**
 
-FixMemory AI is a self-improving incident response agent for HackWithHyderabad 4.0. It recalls past incidents from **Hindsight Cloud**, cites every memory it uses, blocks fixes that already failed in the same environment and software version, stores verified outcomes back into Hindsight, and measures the difference with a controlled benchmark.
+FixMemory AI is a human-verified incident response prototype. It recalls past incidents from **Hindsight Cloud**, cites every memory it uses, blocks fixes that already failed in the same environment and software version, stores verified outcomes back into Hindsight, and measures the difference with a controlled benchmark.
 
 - **Repository:** https://github.com/sumer52/fixmemory-ai
 - **Live frontend (Render):** https://fixmemory-ai-web.onrender.com
