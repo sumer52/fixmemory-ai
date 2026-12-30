@@ -1,5 +1,14 @@
 # FixMemory AI
 
+## Portfolio overview and current scope
+
+[Project case study](https://sumer-ai-engineering-lab.vercel.app/projects/fixmemory/) · [Developer portfolio](https://sumer-ai-engineering-lab.vercel.app/)
+
+**Documented stack:** React, FastAPI, Hindsight, Groq, Supabase, GitHub.
+
+**Status:** Incident-response prototype; human-verified memory and guardrails, not autonomous remediation. This documentation refresh does not constitute a new deployment or fresh end-to-end validation.
+
+
 **Incident response with memory that learns only from human-verified fixes.**
 
 FixMemory AI is a self-improving incident response agent for HackWithHyderabad 4.0. It recalls past incidents from **Hindsight Cloud**, cites every memory it uses, blocks fixes that already failed in the same environment and software version, stores verified outcomes back into Hindsight, and measures the difference with a controlled benchmark.
@@ -7,7 +16,6 @@ FixMemory AI is a self-improving incident response agent for HackWithHyderabad 4
 - **Repository:** https://github.com/sumer52/fixmemory-ai
 - **Live frontend (Render):** https://fixmemory-ai-web.onrender.com
 - **Live API (Render):** https://fixmemory-ai-api.onrender.com · `/api/health` · `/docs`
-- **Repository:** https://github.com/sumer52/fixmemory-ai
 
 ## The loop
 
