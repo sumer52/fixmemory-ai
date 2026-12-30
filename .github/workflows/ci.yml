@@ -27,7 +27,7 @@ jobs:
         run: |
           test -f data/synthetic_incidents.json
           test -f data/evaluation_incidents.json
-          python -c "import json; h=json.load(open('data/synthetic_incidents.json')); e=json.load(open('data/evaluation_incidents.json')); assert len(h)==24 and len(e)==12; assert not ({x['id'] for x in h} & {x['id'] for x in e}); print('datasets ok')"
+          python -c "import json; h=json.load(open('data/synthetic_incidents.json')); e=json.load(open('data/evaluation_incidents.json')); assert len(h)==80 and len(e)==20; hi={x['id'] for x in h}; ei={x['id'] for x in e}; assert len(hi)==80 and len(ei)==20; assert not (hi & ei); print('datasets ok: 80 history, 20 held-out, unique and disjoint IDs')"
       - name: Run unit and API tests (mocked upstreams)
         run: python -m pytest -m "not live" -q
 
