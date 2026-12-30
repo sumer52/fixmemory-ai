@@ -1,12 +1,20 @@
 # FixMemory AI
 
-## Portfolio overview and current scope
+An incident-response assistant that recalls team experience and recommends fixes based on relevant, human-verified operational evidence.
 
 [Project case study](https://sumer-ai-engineering-lab.vercel.app/projects/fixmemory/) · [Developer portfolio](https://sumer-ai-engineering-lab.vercel.app/)
 
-**Documented stack:** React, FastAPI, Hindsight, Groq, Supabase, GitHub.
+## Project snapshot
 
-**Status:** Incident-response prototype; human-verified memory and guardrails, not autonomous remediation. This documentation refresh does not constitute a new deployment or fresh end-to-end validation.
+| Area | Overview |
+| --- | --- |
+| **Engineering focus** | Contextual memory retrieval, Groq-assisted reasoning, deterministic failed-fix guardrails, feedback gating, redaction and controlled benchmarking. |
+| **Technology stack** | React, FastAPI, Hindsight, Groq, Supabase, GitHub. |
+| **Current scope** | Incident-response prototype with human verification; does not execute fixes or claim autonomous remediation. |
+
+**Explore the repository:** [Architecture](ARCHITECTURE.md) · [Backend](backend/) · [Frontend](frontend/) · [Recorded test evidence](TEST_REPORT.md) · [Final audit](FINAL_AUDIT.md)
+
+> Documentation and source manifest review only. Existing test results and deployment links are historical evidence; no new runtime verification or production promotion is implied.
 
 
 **Incident response with memory that learns only from human-verified fixes.**
